@@ -7,7 +7,6 @@ import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam
-import java.lang.ref.WeakReference
 import java.util.Collections
 import java.util.WeakHashMap
 
@@ -18,15 +17,15 @@ private const val FLOATING_GROUP_LAYOUT_CLASS =
 
 class HookEntry : IXposedHookLoadPackage {
 
-    // Tracks which views we've already re-skinned, so repeated onLayout calls
-    // don't redo the work every frame. Weak so we don't leak detached views.
     private val handled: MutableSet<View> =
         Collections.newSetFromMap(WeakHashMap())
 
+    // Temporary debug aid: log only the first few onLayout firings per
+    // process, so logcat shows whether the hook body runs at all without
+    // flooding the log on every frame.
+    private var debugFireCount = 0
+
     override fun handleLoadPackage(lpparam: LoadPackageParam) {
-        // Cheap bail-out: most Samsung apps on the device will NOT have this
-        // library on their classpath, and findClass below throws for those -
-        // that's expected and fine, we just skip them silently.
         val floatingGroupLayoutClass = try {
             XposedHelpers.findClass(FLOATING_GROUP_LAYOUT_CLASS, lpparam.classLoader)
         } catch (t: Throwable) {
@@ -35,9 +34,6 @@ class HookEntry : IXposedHookLoadPackage {
 
         log("sesl9-material found in ${lpparam.packageName}, hooking onLayout")
 
-        // onLayout is called on every layout pass of the capsule container,
-        // which is exactly when its children (including the projection
-        // background view) are guaranteed to exist and be measured.
         XposedBridge.hookAllMethods(
             floatingGroupLayoutClass,
             "onLayout",
@@ -45,9 +41,22 @@ class HookEntry : IXposedHookLoadPackage {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val root = param.thisObject as? ViewGroup ?: return
                     try {
+                        if (debugFireCount < 5) {
+                            debugFireCount++
+                            log("onLayout fired on ${root.javaClass.name}, childCount=${root.childCount}")
+                            forEachDescendant(root) { v ->
+                                // Dumps every descendant's class and its plain
+                                // (unkeyed) tag, so we can see whether
+                                // SeslProjectionBGView really shows up here as
+                                // a plain View.setTag(Object) - if Samsung
+                                // used the keyed setTag(int, Object) variant
+                                // instead, v.tag will be null even on the
+                                // right view, and this dump is how we'd tell.
+                                log("  child: ${v.javaClass.name} tag=${v.tag}")
+                            }
+                        }
                         reskinProjectionViews(root)
                     } catch (t: Throwable) {
-                        // Never let a bug here crash the host app.
                         log("reskin failed in ${lpparam.packageName}: $t")
                     }
                 }
