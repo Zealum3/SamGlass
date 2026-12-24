@@ -65,7 +65,7 @@ class HookEntry : IXposedHookLoadPackage {
         }
     }
 
-    private inline fun forEachDescendant(view: View, action: (View) -> Unit) {
+    private fun forEachDescendant(view: View, action: (View) -> Unit) {
         action(view)
         if (view is ViewGroup) {
             for (i in 0 until view.childCount) {
