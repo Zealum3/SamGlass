@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application
+        android:label="SamGlass"
+        android:allowBackup="false">
+
+        <!-- Marks this APK as an Xposed/LSPosed module -->
+        <meta-data
+            android:name="xposedmodule"
+            android:value="true" />
+        <meta-data
+            android:name="xposeddescription"
+            android:value="SamGlass: liquid glass fill for Samsung's floating bottom capsule (prototype, no real refraction yet)" />
+        <meta-data
+            android:name="xposedminversion"
+            android:value="82" />
+        <!-- LSPosed-only: pre-checks these apps' scope the first time the
+             module is enabled in the Manager. -->
+        <meta-data
+            android:name="xposedscope"
+            android:resource="@array/module_scope" />
+
+        <!-- No launcher activity: this is a hook-only module. -->
+
+    </application>
+
+</manifest>

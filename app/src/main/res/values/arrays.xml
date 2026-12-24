@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Pre-checked automatically the first time the module is enabled in
+      LSPosed Manager. The hook itself is harmless for apps that don't
+      have sesl9-material on their classpath, so this list is deliberately
+      broad - edit it in the Manager afterwards if some entry is wrong for
+      your firmware/region.
+    -->
+    <string-array name="module_scope">
+        <item>com.sec.android.app.clockpackage</item>
+        <item>com.samsung.android.dialer</item>
+        <item>com.samsung.android.messaging</item>
+        <item>com.samsung.android.app.notes</item>
+        <item>com.samsung.android.app.contacts</item>
+        <item>com.samsung.android.calendar</item>
+        <item>com.samsung.android.email.provider</item>
+        <item>com.sec.android.gallery3d</item>
+        <item>com.samsung.android.gallery</item>
+        <item>com.sec.android.app.myfiles</item>
+        <item>com.samsung.android.app.reminder</item>
+        <item>com.sec.android.app.camera</item>
+        <item>com.samsung.android.video</item>
+        <item>com.sec.android.app.voicenote</item>
+        <item>com.samsung.android.app.smartcapture</item>
+        <item>com.samsung.android.app.watchmanager</item>
+        <item>com.samsung.android.weather</item>
+    </string-array>
+</resources>

@@ -1,0 +1,38 @@
+plugins {
+    id("com.android.application")
+    kotlin("android")
+}
+
+android {
+    namespace = "com.samglass.xposed"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "com.samglass.xposed"
+        minSdk = 28
+        targetSdk = 35
+        versionCode = 1
+        versionName = "0.1-proto"
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+}
+
+dependencies {
+    // Classic Xposed API. LSPosed implements this API for compatibility,
+    // so modules built against it load fine under LSPosed.
+    compileOnly("de.robv.android.xposed:api:82")
+}
