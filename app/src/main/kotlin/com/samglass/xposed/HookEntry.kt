@@ -11,7 +11,12 @@ import java.util.Collections
 import java.util.WeakHashMap
 
 private const val TAG = "SamGlass"
-private const val PROJECTION_TAG = "SeslProjectionBGView"
+
+// Real tags found on the capsule's background segments (nc.n instances),
+// confirmed via logcat dump - NOT "SeslProjectionBGView" (that string turned
+// out to be something else in the library, not an actual View.setTag value).
+private val PROJECTION_TAGS = setOf("start_first", "end_first", "start_second", "end_second")
+
 private const val FLOATING_GROUP_LAYOUT_CLASS =
     "com.google.android.material.oneui.floatingactioncontainer.FloatingGroupLayout"
 
@@ -20,9 +25,6 @@ class HookEntry : IXposedHookLoadPackage {
     private val handled: MutableSet<View> =
         Collections.newSetFromMap(WeakHashMap())
 
-    // Temporary debug aid: log only the first few onLayout firings per
-    // process, so logcat shows whether the hook body runs at all without
-    // flooding the log on every frame.
     private var debugFireCount = 0
 
     override fun handleLoadPackage(lpparam: LoadPackageParam) {
@@ -44,16 +46,6 @@ class HookEntry : IXposedHookLoadPackage {
                         if (debugFireCount < 5) {
                             debugFireCount++
                             log("onLayout fired on ${root.javaClass.name}, childCount=${root.childCount}")
-                            forEachDescendant(root) { v ->
-                                // Dumps every descendant's class and its plain
-                                // (unkeyed) tag, so we can see whether
-                                // SeslProjectionBGView really shows up here as
-                                // a plain View.setTag(Object) - if Samsung
-                                // used the keyed setTag(int, Object) variant
-                                // instead, v.tag will be null even on the
-                                // right view, and this dump is how we'd tell.
-                                log("  child: ${v.javaClass.name} tag=${v.tag}")
-                            }
                         }
                         reskinProjectionViews(root)
                     } catch (t: Throwable) {
@@ -66,10 +58,10 @@ class HookEntry : IXposedHookLoadPackage {
 
     private fun reskinProjectionViews(root: ViewGroup) {
         forEachDescendant(root) { view ->
-            if (view.tag == PROJECTION_TAG && !handled.contains(view)) {
+            if (view.tag in PROJECTION_TAGS && !handled.contains(view)) {
                 handled.add(view)
                 view.setBackground(GlassBackgroundDrawable(view))
-                log("reskinned a $PROJECTION_TAG (${view.width}x${view.height})")
+                log("reskinned a '${view.tag}' segment (${view.width}x${view.height})")
             }
         }
     }
