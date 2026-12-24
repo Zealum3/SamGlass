@@ -15,9 +15,26 @@ android {
         versionName = "0.1-proto"
     }
 
+    signingConfigs {
+        // Fixed keystore checked into the repo (throwaway, prototype-only key)
+        // so every CI build is signed the same way. Without this, GitHub
+        // Actions generates a fresh debug keystore on every run, and Android
+        // refuses to install a differently-signed build over the last one.
+        create("samglass") {
+            storeFile = file("samglass-debug.keystore")
+            storePassword = "samglass123"
+            keyAlias = "samglass"
+            keyPassword = "samglass123"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("samglass")
+        }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("samglass")
         }
     }
 

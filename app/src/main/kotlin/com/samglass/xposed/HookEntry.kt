@@ -60,7 +60,7 @@ class HookEntry : IXposedHookLoadPackage {
         forEachDescendant(root) { view ->
             if (view.tag in PROJECTION_TAGS && !handled.contains(view)) {
                 handled.add(view)
-                view.setBackground(GlassBackgroundDrawable(view))
+                view.setBackground(GlassBackgroundDrawable(view, root))
                 log("reskinned a '${view.tag}' segment (${view.width}x${view.height})")
             }
         }
