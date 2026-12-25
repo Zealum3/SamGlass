@@ -47,6 +47,7 @@ class HookEntry : IXposedHookLoadPackage {
                             debugFireCount++
                             log("onLayout fired on ${root.javaClass.name}, childCount=${root.childCount}")
                         }
+                        BackdropCache.attach(root)
                         reskinProjectionViews(root)
                     } catch (t: Throwable) {
                         log("reskin failed in ${lpparam.packageName}: $t")
