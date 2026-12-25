@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.ColorFilter
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
@@ -23,7 +24,9 @@ import de.robv.android.xposed.XposedBridge
 // functions are inlined into one string here; combined with our own
 // manually-captured-bitmap backdrop (BackdropCache) instead of the
 // library's Compose GraphicsLayer-based backdrop, since this project hooks
-// plain Android Views, not Compose.
+// plain Android Views, not Compose. An edge-highlight rim (not present in
+// the original snippet) was added on top, mixed in using the same signed
+// distance field the refraction already computes.
 // ---------------------------------------------------------------------------
 private const val GLASS_SHADER = """
 uniform shader content;
@@ -33,6 +36,8 @@ uniform float4 cornerRadii;
 uniform float refractionHeight;
 uniform float refractionAmount;
 uniform float depthEffect;
+uniform float edgeHighlightWidth;
+uniform float edgeHighlightIntensity;
 
 float radiusAt(float2 centeredCoord, float4 radii) {
     if (centeredCoord.x >= 0.0) {
@@ -71,8 +76,11 @@ half4 main(float2 coord) {
     float radius = radiusAt(centeredCoord, cornerRadii);
 
     float sd = sdRoundedRect(centeredCoord, halfSize, radius);
+    float rim = (1.0 - smoothstep(0.0, edgeHighlightWidth, abs(sd))) * edgeHighlightIntensity;
+
     if (-sd >= refractionHeight) {
-        return content.eval(coord);
+        half4 flat = content.eval(coord);
+        return mix(flat, half4(1.0, 1.0, 1.0, 1.0), rim);
     }
     sd = min(sd, 0.0);
 
@@ -81,7 +89,8 @@ half4 main(float2 coord) {
     float2 grad = normalize(gradSdRoundedRect(centeredCoord, halfSize, gradRadius) + depthEffect * normalize(centeredCoord));
 
     float2 refractedCoord = coord + d * grad;
-    return content.eval(refractedCoord);
+    half4 refracted = content.eval(refractedCoord);
+    return mix(refracted, half4(1.0, 1.0, 1.0, 1.0), rim);
 }
 """
 
@@ -113,26 +122,34 @@ class GlassBackgroundDrawable(
         }
 
         try {
-            val pair = BackdropCache.bitmapFor(floatingRoot)
-            if (pair == null) {
+            val triple = BackdropCache.bitmapFor(floatingRoot)
+            if (triple == null) {
                 drawFallback(canvas, b)
                 return
             }
-            val (sharedBmp, rootOffset) = pair
+            val (sharedBmp, rootOffset, captureScale) = triple
 
             val hostLoc = IntArray(2)
             hostView.getLocationInWindow(hostLoc)
-            val dx = (hostLoc[0] - rootOffset[0]).coerceIn(0, (sharedBmp.width - 1).coerceAtLeast(0))
-            val dy = (hostLoc[1] - rootOffset[1]).coerceIn(0, (sharedBmp.height - 1).coerceAtLeast(0))
-            val cropW = w.coerceAtMost(sharedBmp.width - dx)
-            val cropH = h.coerceAtMost(sharedBmp.height - dy)
-            if (cropW <= 0 || cropH <= 0) {
-                drawFallback(canvas, b)
-                return
-            }
+            val dxFull = hostLoc[0] - rootOffset[0]
+            val dyFull = hostLoc[1] - rootOffset[1]
+
+            val dx = (dxFull * captureScale).toInt()
+                .coerceIn(0, (sharedBmp.width - 1).coerceAtLeast(0))
+            val dy = (dyFull * captureScale).toInt()
+                .coerceIn(0, (sharedBmp.height - 1).coerceAtLeast(0))
+            val cropW = (w * captureScale).toInt()
+                .coerceAtMost(sharedBmp.width - dx).coerceAtLeast(1)
+            val cropH = (h * captureScale).toInt()
+                .coerceAtMost(sharedBmp.height - dy).coerceAtLeast(1)
 
             val crop = Bitmap.createBitmap(sharedBmp, dx, dy, cropW, cropH)
             val bitmapShader = BitmapShader(crop, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+            // crop is at captureScale resolution; stretch it back up so the
+            // shader can keep working in full-resolution segment coordinates.
+            bitmapShader.setLocalMatrix(
+                Matrix().apply { setScale(1f / captureScale, 1f / captureScale) }
+            )
             shader.setInputShader("content", bitmapShader)
             shader.setFloatUniform("size", w.toFloat(), h.toFloat())
             val radius = h / 2f
@@ -140,6 +157,8 @@ class GlassBackgroundDrawable(
             shader.setFloatUniform("refractionHeight", (h / 2.2f).coerceAtMost(16f))
             shader.setFloatUniform("refractionAmount", 14f)
             shader.setFloatUniform("depthEffect", 0.15f)
+            shader.setFloatUniform("edgeHighlightWidth", 2.5f)
+            shader.setFloatUniform("edgeHighlightIntensity", 0.4f)
 
             paint.shader = shader
             canvas.save()

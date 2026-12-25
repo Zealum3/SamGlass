@@ -18,15 +18,22 @@ import java.util.WeakHashMap
  * doing it in a dedicated pre-draw pass, fully resolved before the real frame
  * proceeds, is not.
  *
- * Capture is throttled (MIN_CAPTURE_INTERVAL_MS) because re-rendering the
- * whole screen behind the bar into a bitmap every single frame is expensive
- * enough to cause visible jank on scrolling lists; capturing at ~30fps
- * instead of 60fps trades a little staleness during fast scrolling for a
- * much smaller per-frame cost.
+ * Two cheap-but-effective performance tradeoffs, since there is no public
+ * View-system API to "peek" at content behind a view without re-rendering it:
+ *  - Capture is throttled (MIN_CAPTURE_INTERVAL_MS): re-rendering the whole
+ *    screen behind the bar every single frame is expensive enough to cause
+ *    visible jank on heavier screens; capturing at ~30fps instead of 60fps
+ *    trades a little staleness during fast motion for a much smaller
+ *    per-frame cost.
+ *  - Capture is done at CAPTURE_SCALE resolution (half-size by default) and
+ *    the shader samples it with bilinear upscaling - a quarter of the pixels
+ *    to rasterize, with no visible quality loss once it's going through the
+ *    refraction shader anyway.
  */
 object BackdropCache {
 
     private const val MIN_CAPTURE_INTERVAL_MS = 33L
+    private const val CAPTURE_SCALE = 0.5f
 
     private class Entry(
         var bitmap: Bitmap?,
@@ -64,13 +71,13 @@ object BackdropCache {
 
         val now = SystemClock.uptimeMillis()
         if (entry.bitmap != null && now - entry.lastCaptureAt < MIN_CAPTURE_INTERVAL_MS) {
-            // Too soon since the last capture: reuse what we already have
-            // this frame rather than paying for another full redraw.
             return
         }
 
-        if (entry.bitmap?.width != w || entry.bitmap?.height != h) {
-            entry.bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val scaledW = (w * CAPTURE_SCALE).toInt().coerceAtLeast(1)
+        val scaledH = (h * CAPTURE_SCALE).toInt().coerceAtLeast(1)
+        if (entry.bitmap?.width != scaledW || entry.bitmap?.height != scaledH) {
+            entry.bitmap = Bitmap.createBitmap(scaledW, scaledH, Bitmap.Config.ARGB_8888)
             entry.canvas = Canvas(entry.bitmap!!)
         }
         val bmp = entry.bitmap ?: return
@@ -92,6 +99,7 @@ object BackdropCache {
         try {
             canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
             canvas.save()
+            canvas.scale(CAPTURE_SCALE, CAPTURE_SCALE)
             canvas.translate(-offsetX.toFloat(), -offsetY.toFloat())
             decor.draw(canvas)
             canvas.restore()
@@ -102,14 +110,16 @@ object BackdropCache {
     }
 
     /**
-     * Returns the shared bitmap for this floatingRoot, plus the window
-     * offset (segment left/top in window coords) the caller should subtract
-     * to find its own sub-rect inside that bitmap.
+     * Returns the shared (downscaled) bitmap for this floatingRoot, the
+     * window offset (segment left/top in window coords) the caller should
+     * subtract to find its own sub-rect, and the capture scale that was
+     * applied (so the caller can convert full-res coordinates/sizes into
+     * this bitmap's smaller pixel space).
      */
-    fun bitmapFor(floatingRoot: View): Pair<Bitmap, IntArray>? {
+    fun bitmapFor(floatingRoot: View): Triple<Bitmap, IntArray, Float>? {
         val entry = entries[floatingRoot] ?: return null
         val bmp = entry.bitmap ?: return null
-        return bmp to intArrayOf(entry.windowX, entry.windowY)
+        return Triple(bmp, intArrayOf(entry.windowX, entry.windowY), CAPTURE_SCALE)
     }
 
     private fun log(message: String) {
