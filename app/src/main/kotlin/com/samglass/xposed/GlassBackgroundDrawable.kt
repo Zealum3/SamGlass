@@ -3,11 +3,9 @@ package com.samglass.xposed
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.PixelFormat
-import android.graphics.PorterDuff
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.RuntimeShader
@@ -15,74 +13,92 @@ import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.view.View
+import de.robv.android.xposed.XposedBridge
 
-// Original AGSL refraction shader - inspired by the general "liquid glass"
-// technique (edge-bending + chromatic split + rim highlight), not a copy of
-// any specific library's shader source.
-private const val AGSL_GLASS_SHADER = """
+// ---------------------------------------------------------------------------
+// Refraction math ported from Kyant0/AndroidLiquidGlass (Apache License 2.0):
+//   https://github.com/Kyant0/AndroidLiquidGlass
+//   backdrop/src/commonMain/kotlin/com/kyant/backdrop/internal/Shaders.kt
+// Original copyright 2025 Kyant. AGSL has no #include, so the SDF helper
+// functions are inlined into one string here; combined with our own
+// manually-captured-bitmap backdrop (BackdropCache) instead of the
+// library's Compose GraphicsLayer-based backdrop, since this project hooks
+// plain Android Views, not Compose.
+// ---------------------------------------------------------------------------
+private const val GLASS_SHADER = """
 uniform shader content;
-uniform float2 resolution;
-uniform float cornerRadius;
-uniform float refractionStrength;
 
-float sdRoundRect(float2 p, float2 b, float r) {
-    float2 q = abs(p) - b + r;
-    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+uniform float2 size;
+uniform float4 cornerRadii;
+uniform float refractionHeight;
+uniform float refractionAmount;
+uniform float depthEffect;
+
+float radiusAt(float2 centeredCoord, float4 radii) {
+    if (centeredCoord.x >= 0.0) {
+        if (centeredCoord.y <= 0.0) return radii.y;
+        else return radii.z;
+    } else {
+        if (centeredCoord.y <= 0.0) return radii.x;
+        else return radii.w;
+    }
 }
 
-half4 main(float2 fragCoord) {
-    float2 center = resolution * 0.5;
-    float2 p = fragCoord - center;
-    float2 halfSize = center;
-    float r = cornerRadius;
+float sdRoundedRect(float2 coord, float2 halfSize, float radius) {
+    float2 cornerCoord = abs(coord) - (halfSize - float2(radius));
+    float outside = length(max(cornerCoord, 0.0)) - radius;
+    float inside = min(max(cornerCoord.x, cornerCoord.y), 0.0);
+    return outside + inside;
+}
 
-    float d = sdRoundRect(p, halfSize, r);
-    if (d > 0.0) {
-        return half4(0.0);
+float2 gradSdRoundedRect(float2 coord, float2 halfSize, float radius) {
+    float2 cornerCoord = abs(coord) - (halfSize - float2(radius));
+    if (cornerCoord.x >= 0.0 || cornerCoord.y >= 0.0) {
+        return sign(coord) * normalize(max(cornerCoord, 0.0));
+    } else {
+        float gradX = step(cornerCoord.y, cornerCoord.x);
+        return sign(coord) * float2(gradX, 1.0 - gradX);
     }
+}
 
-    float edgeBand = 18.0;
-    float bend = smoothstep(0.0, -edgeBand, d) * refractionStrength;
-    float2 normal = normalize(p + float2(0.0001, 0.0001));
-    float2 distortedCoord = fragCoord + normal * bend;
+float circleMap(float x) {
+    return 1.0 - sqrt(1.0 - x * x);
+}
 
-    half4 base = content.eval(distortedCoord);
+half4 main(float2 coord) {
+    float2 halfSize = size * 0.5;
+    float2 centeredCoord = coord - halfSize;
+    float radius = radiusAt(centeredCoord, cornerRadii);
 
-    float2 chromaOffset = normal * bend * 0.35;
-    half rC = content.eval(distortedCoord + chromaOffset).r;
-    half bC = content.eval(distortedCoord - chromaOffset).b;
-    half4 glass = half4(rC, base.g, bC, 1.0);
+    float sd = sdRoundedRect(centeredCoord, halfSize, radius);
+    if (-sd >= refractionHeight) {
+        return content.eval(coord);
+    }
+    sd = min(sd, 0.0);
 
-    half4 tint = half4(1.0, 1.0, 1.0, 1.0);
-    glass = mix(glass, tint, 0.12);
+    float d = circleMap(1.0 - -sd / refractionHeight) * refractionAmount;
+    float gradRadius = min(radius * 1.5, min(halfSize.x, halfSize.y));
+    float2 grad = normalize(gradSdRoundedRect(centeredCoord, halfSize, gradRadius) + depthEffect * normalize(centeredCoord));
 
-    float rim = 1.0 - smoothstep(0.0, 3.0, abs(d));
-    glass = mix(glass, half4(1.0), rim * 0.5);
-
-    return glass;
+    float2 refractedCoord = coord + d * grad;
+    return content.eval(refractedCoord);
 }
 """
 
 /**
- * Real glass fill: captures whatever is behind this segment into a bitmap,
- * then runs it through an AGSL refraction shader. Falls back to a flat
- * translucent fill on API < 33 or if capture/shader setup fails for any
- * reason (never crashes the host app).
- *
  * @param hostView the SeslProjectionBGView segment this drawable paints.
- * @param floatingRoot the FloatingGroupLayout ancestor that must be hidden
- *   for an instant while we rasterize "what's behind" it.
+ * @param floatingRoot the FloatingGroupLayout ancestor whose shared backdrop
+ *   capture (see BackdropCache) this segment samples from.
  */
 class GlassBackgroundDrawable(
     private val hostView: View,
     private val floatingRoot: View
 ) : Drawable() {
 
-    private var cachedBitmap: Bitmap? = null
-    private var cachedCanvas: Canvas? = null
     private val runtimeShader: RuntimeShader? =
-        if (Build.VERSION.SDK_INT >= 33) RuntimeShader(AGSL_GLASS_SHADER) else null
+        if (Build.VERSION.SDK_INT >= 33) RuntimeShader(GLASS_SHADER) else null
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var loggedFailureOnce = false
 
     override fun draw(canvas: Canvas) {
         val b = bounds
@@ -97,14 +113,33 @@ class GlassBackgroundDrawable(
         }
 
         try {
-            val bmp = ensureBitmap(w, h)
-            captureBackdropInto(bmp, b)
+            val pair = BackdropCache.bitmapFor(floatingRoot)
+            if (pair == null) {
+                drawFallback(canvas, b)
+                return
+            }
+            val (sharedBmp, rootOffset) = pair
 
-            val bitmapShader = BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+            val hostLoc = IntArray(2)
+            hostView.getLocationInWindow(hostLoc)
+            val dx = (hostLoc[0] - rootOffset[0]).coerceIn(0, (sharedBmp.width - 1).coerceAtLeast(0))
+            val dy = (hostLoc[1] - rootOffset[1]).coerceIn(0, (sharedBmp.height - 1).coerceAtLeast(0))
+            val cropW = w.coerceAtMost(sharedBmp.width - dx)
+            val cropH = h.coerceAtMost(sharedBmp.height - dy)
+            if (cropW <= 0 || cropH <= 0) {
+                drawFallback(canvas, b)
+                return
+            }
+
+            val crop = Bitmap.createBitmap(sharedBmp, dx, dy, cropW, cropH)
+            val bitmapShader = BitmapShader(crop, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
             shader.setInputShader("content", bitmapShader)
-            shader.setFloatUniform("resolution", w.toFloat(), h.toFloat())
-            shader.setFloatUniform("cornerRadius", h / 2f)
-            shader.setFloatUniform("refractionStrength", 10f)
+            shader.setFloatUniform("size", w.toFloat(), h.toFloat())
+            val radius = h / 2f
+            shader.setFloatUniform("cornerRadii", radius, radius, radius, radius)
+            shader.setFloatUniform("refractionHeight", (h / 2.2f).coerceAtMost(16f))
+            shader.setFloatUniform("refractionAmount", 14f)
+            shader.setFloatUniform("depthEffect", 0.15f)
 
             paint.shader = shader
             canvas.save()
@@ -112,40 +147,11 @@ class GlassBackgroundDrawable(
             canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
             canvas.restore()
         } catch (t: Throwable) {
+            if (!loggedFailureOnce) {
+                loggedFailureOnce = true
+                XposedBridge.log("[SamGlass] glass draw failed, falling back: $t")
+            }
             drawFallback(canvas, b)
-        }
-    }
-
-    private fun ensureBitmap(w: Int, h: Int): Bitmap {
-        val existing = cachedBitmap
-        if (existing != null && existing.width == w && existing.height == h) return existing
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        cachedBitmap = bmp
-        cachedCanvas = Canvas(bmp)
-        return bmp
-    }
-
-    private fun captureBackdropInto(bmp: Bitmap, boundsInView: Rect) {
-        val decor = hostView.rootView
-        val hostLoc = IntArray(2)
-        hostView.getLocationInWindow(hostLoc)
-        val decorLoc = IntArray(2)
-        decor.getLocationInWindow(decorLoc)
-
-        val offsetX = hostLoc[0] - decorLoc[0]
-        val offsetY = hostLoc[1] - decorLoc[1]
-
-        val prevVisibility = floatingRoot.visibility
-        floatingRoot.visibility = View.INVISIBLE
-        try {
-            val c = cachedCanvas ?: Canvas(bmp)
-            c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-            c.save()
-            c.translate(-offsetX.toFloat(), -offsetY.toFloat())
-            decor.draw(c)
-            c.restore()
-        } finally {
-            floatingRoot.visibility = prevVisibility
         }
     }
 
