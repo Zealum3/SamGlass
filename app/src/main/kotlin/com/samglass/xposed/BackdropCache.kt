@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.PorterDuff
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewTreeObserver
 import java.util.WeakHashMap
@@ -16,14 +17,23 @@ import java.util.WeakHashMap
  * mid-draw (as part of the live frame) is unsafe and intermittently visible;
  * doing it in a dedicated pre-draw pass, fully resolved before the real frame
  * proceeds, is not.
+ *
+ * Capture is throttled (MIN_CAPTURE_INTERVAL_MS) because re-rendering the
+ * whole screen behind the bar into a bitmap every single frame is expensive
+ * enough to cause visible jank on scrolling lists; capturing at ~30fps
+ * instead of 60fps trades a little staleness during fast scrolling for a
+ * much smaller per-frame cost.
  */
 object BackdropCache {
+
+    private const val MIN_CAPTURE_INTERVAL_MS = 33L
 
     private class Entry(
         var bitmap: Bitmap?,
         var canvas: Canvas?,
         var windowX: Int = 0,
-        var windowY: Int = 0
+        var windowY: Int = 0,
+        var lastCaptureAt: Long = 0L
     )
 
     private val entries = WeakHashMap<View, Entry>()
@@ -51,6 +61,14 @@ object BackdropCache {
         if (w <= 0 || h <= 0) return
 
         val entry = entries.getOrPut(floatingRoot) { Entry(null, null) }
+
+        val now = SystemClock.uptimeMillis()
+        if (entry.bitmap != null && now - entry.lastCaptureAt < MIN_CAPTURE_INTERVAL_MS) {
+            // Too soon since the last capture: reuse what we already have
+            // this frame rather than paying for another full redraw.
+            return
+        }
+
         if (entry.bitmap?.width != w || entry.bitmap?.height != h) {
             entry.bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             entry.canvas = Canvas(entry.bitmap!!)
@@ -77,6 +95,7 @@ object BackdropCache {
             canvas.translate(-offsetX.toFloat(), -offsetY.toFloat())
             decor.draw(canvas)
             canvas.restore()
+            entry.lastCaptureAt = now
         } finally {
             floatingRoot.visibility = prevVisibility
         }
