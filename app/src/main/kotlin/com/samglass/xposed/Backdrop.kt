@@ -2,6 +2,7 @@ package com.samglass.xposed
 
 import android.graphics.Canvas
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.RenderNode
 import android.view.View
 import android.view.ViewGroup
@@ -119,7 +120,9 @@ internal class Backdrop private constructor(root: View) {
     }
 
     /** The backdrop plus the capsule's own content, in root coordinates. Used by the droplet. */
-    fun drawScene(canvas: Canvas, root: ViewGroup) {
+    fun drawScene(
+        canvas: Canvas, root: ViewGroup, surface: Int, tint: Paint, itemScale: Float
+    ) {
         val decor = root.rootView
         val toRoot = Matrix()
         val toGlobal = Matrix().also { root.transformMatrixToGlobal(it) }
@@ -130,7 +133,11 @@ internal class Backdrop private constructor(root: View) {
         canvas.concat(matrix)
         if (node.hasDisplayList()) canvas.drawRenderNode(node)
         canvas.restoreToCount(save)
-        drawSharp(canvas, root)
+        canvas.drawColor(surface)
+        // Accent colored icons and labels, magnified like the original tabs.
+        canvas.saveLayer(null, tint)
+        drawSharp(canvas, root, itemScale)
+        canvas.restore()
     }
 
     /**
@@ -138,15 +145,18 @@ internal class Backdrop private constructor(root: View) {
      * show a sharp picture. View.draw reuses cached background display lists, so glass views
      * have to be walked by hand.
      */
-    private fun drawSharp(canvas: Canvas, view: View) {
-        if (!hasGlass(view)) {
+    private fun drawSharp(canvas: Canvas, view: View, itemScale: Float) {
+        if (view.isClickable && view !== rootRef.get()) {
+            canvas.scale(itemScale, itemScale, view.width / 2f, view.height / 2f)
+        }
+        if (view !is ViewGroup && !hasGlass(view)) {
             view.draw(canvas)
             return
         }
         if (view.background !is GlassBackgroundDrawable) view.background?.draw(canvas)
         if (view is ViewGroup) {
             for (i in 0 until view.childCount) {
-                drawChild(canvas, view.getChildAt(i)) { c, v -> drawSharp(c, v) }
+                drawChild(canvas, view.getChildAt(i)) { c, v -> drawSharp(c, v, itemScale) }
             }
         }
     }
