@@ -11,7 +11,7 @@
             android:value="true" />
         <meta-data
             android:name="xposeddescription"
-            android:value="SamGlass: liquid glass fill for Samsung's floating bottom capsule (prototype, no real refraction yet)" />
+            android:value="SamGlass: liquid glass fill for Samsung's floating bottom capsule (experimental)" />
         <meta-data
             android:name="xposedminversion"
             android:value="82" />

@@ -52,4 +52,5 @@ dependencies {
     // Classic Xposed API. LSPosed implements this API for compatibility,
     // so modules built against it load fine under LSPosed.
     compileOnly("de.robv.android.xposed:api:82")
+    implementation("androidx.annotation:annotation:1.9.1")
 }
