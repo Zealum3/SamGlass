@@ -35,7 +35,8 @@ class HookEntry : IXposedHookLoadPackage {
 
         log("sesl9-material found in ${lpparam.packageName}, hooking onLayout")
 
-        if (Build.VERSION.SDK_INT >= 33) hookTouches(floatingGroupLayoutClass)
+        val droplets = WeakHashMap<View, Droplet>()
+        if (Build.VERSION.SDK_INT >= 33) hookTouches(floatingGroupLayoutClass, droplets)
 
         XposedBridge.hookAllMethods(
             floatingGroupLayoutClass,
@@ -49,6 +50,9 @@ class HookEntry : IXposedHookLoadPackage {
                             log("onLayout fired on ${root.javaClass.name}, childCount=${root.childCount}")
                         }
                         reskinProjectionViews(root)
+                        if (Build.VERSION.SDK_INT >= 33 && root is ViewGroup) {
+                            droplets.getOrPut(root) { Droplet(root) }.attach()
+                        }
                     } catch (t: Throwable) {
                         log("reskin failed in ${lpparam.packageName}: $t")
                     }
@@ -58,8 +62,7 @@ class HookEntry : IXposedHookLoadPackage {
     }
 
     @RequiresApi(33)
-    private fun hookTouches(capsuleClass: Class<*>) {
-        val droplets = WeakHashMap<View, Droplet>()
+    private fun hookTouches(capsuleClass: Class<*>, droplets: WeakHashMap<View, Droplet>) {
         XposedHelpers.findAndHookMethod(
             ViewGroup::class.java,
             "dispatchTouchEvent",

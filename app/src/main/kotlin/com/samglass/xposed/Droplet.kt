@@ -11,6 +11,7 @@ import android.view.animation.PathInterpolator
 import androidx.annotation.RequiresApi
 import de.robv.android.xposed.XposedBridge
 import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -27,7 +28,7 @@ uniform float2 position;
 half4 main(float2 coord) {
     float dist = distance(coord, position);
     float intensity = smoothstep(radius, radius * 0.5, dist);
-    return color * intensity;
+    return half4(color.rgb * color.a, color.a) * intensity;
 }"""
 
 /**
@@ -89,11 +90,117 @@ internal class Droplet(root: ViewGroup) : Drawable() {
     private var pressed = false
     private var running = false
     private var dumped = false
+    private var shown = false
+    private var lastSelected: View? = null
+    private var observer: ViewTreeObserver? = null
+    private val silenced = WeakHashMap<Drawable, Boolean>()
+    private val blurNode = RenderNode("SamGlassSceneBlur").apply { setClipToBounds(false) }
     private val hidden = mutableListOf<() -> Unit>()
 
     private val preDraw = ViewTreeObserver.OnPreDrawListener {
-        if (tabs) recordScene()
+        val root = rootRef.get()
+        if (root != null) {
+            if (!pressed) refresh(root)
+            if (tabs) recordScene()
+        }
         true
+    }
+
+    init {
+        // The droplet is a value in a weak map: drop child views so the screen can be freed.
+        root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = attach()
+            override fun onViewDetachedFromWindow(v: View) {
+                if (running) finish()
+                remove()
+                items = emptyList()
+                downTarget = null
+                observer?.takeIf { it.isAlive }?.removeOnPreDrawListener(preDraw)
+                observer = null
+            }
+        })
+    }
+
+    /** Called after every layout: a tab bar shows its droplet all the time. */
+    fun attach() {
+        val root = rootRef.get() ?: return
+        if (observer?.isAlive == true && observer === root.viewTreeObserver) return
+        observer = root.viewTreeObserver.also { it.addOnPreDrawListener(preDraw) }
+    }
+
+    /** Finds the selected tab and keeps the resting droplet on it. */
+    private fun refresh(root: ViewGroup) {
+        val selected = firstView(root) { it !== root && it.isSelected && it.isClickable }
+        val group = selected?.parent as? ViewGroup
+        items = if (group == null) emptyList() else (0 until group.childCount)
+            .map { group.getChildAt(it) }
+            .filter { it.isClickable && it.visibility == View.VISIBLE }
+        if (selected == null || items.size < 2) {
+            if (tabs) remove()
+            return
+        }
+        val area = RectF().also { rectOf(root, selected, it) }
+        val glass = find(root, area.centerX(), area.centerY()) {
+            it.background is GlassBackgroundDrawable
+        } ?: return
+        rectOf(root, glass, segment)
+        tabs = true
+        hideSelection(root)
+        setBounds(0, 0, root.width, root.height)
+        val x = centerOf(root, selected)
+        val old = RectF(rest)
+        restAt(x)
+        if (!shown) {
+            show(root)
+            drag.range = range(root)
+            drag.snap(x)
+            recordScene()
+        } else if (selected !== lastSelected || old.width() != rest.width()) {
+            drag.range = range(root)
+            if (abs(drag.target - x) > 1f) {
+                running = true
+                drag.animateTo(x)
+            }
+        }
+        lastSelected = selected
+    }
+
+    /** Like the original: a tab wide and 4dp inside the bar. */
+    private fun restAt(center: Float) {
+        val inset = 4f * dp
+        val half = (segment.width() - inset * 2) / items.size.coerceAtLeast(1) / 2f
+        rest.set(center - half, segment.top + inset, center + half, segment.bottom - inset)
+    }
+
+    private fun centerOf(root: ViewGroup, item: View): Float {
+        val x = RectF().also { rectOf(root, item, it) }.centerX()
+        val inset = 4f * dp
+        val half = (segment.width() - inset * 2) / items.size.coerceAtLeast(1) / 2f
+        val min = segment.left + inset + half
+        return x.coerceIn(min, maxOf(min, segment.right - inset - half))
+    }
+
+    private fun range(root: ViewGroup): ClosedFloatingPointRange<Float> {
+        val centers = items.map { centerOf(root, it) }
+        return centers.min()..centers.max()
+    }
+
+    private fun show(root: ViewGroup) {
+        if (shown) return
+        shown = true
+        // Let the capsule and the droplet grow past their parents.
+        root.clipChildren = false
+        (root.parent as? ViewGroup)?.clipChildren = false
+        setBounds(0, 0, root.width, root.height)
+        root.overlay.add(this)
+        root.invalidate()
+    }
+
+    private fun remove() {
+        tabs = false
+        shown = false
+        lastSelected = null
+        rootRef.get()?.overlay?.remove(this)
     }
 
     fun onTouch(event: MotionEvent) {
@@ -124,9 +231,12 @@ internal class Droplet(root: ViewGroup) : Drawable() {
                     val item = if (dragging) nearest(drag.target) else downTarget
                     // The item that was pressed clicks by itself if the finger is still on it.
                     if (dragging && item !== downTarget) item?.performClick()
-                    if (item != null) {
-                        rectOf(root, item, rest)
-                        drag.update(rest.centerX())
+                    if (item != null && item in items) {
+                        // Do not jump back while the app is still switching.
+                        lastSelected = item
+                        val x = centerOf(root, item)
+                        restAt(x)
+                        drag.update(x)
                     }
                 }
                 release()
@@ -143,14 +253,8 @@ internal class Droplet(root: ViewGroup) : Drawable() {
             ?: return
         if (running) finish()
         dump(root)
+        refresh(root)
         rectOf(root, found, segment)
-
-        val selected = firstView(root) { it !== root && it.isSelected && it.isClickable }
-        val group = selected?.parent as? ViewGroup
-        items = if (group == null) emptyList() else (0 until group.childCount)
-            .map { group.getChildAt(it) }
-            .filter { it.isClickable && it.visibility == View.VISIBLE }
-        tabs = selected != null && items.size > 1
 
         downX = event.x
         downRawX = event.rawX
@@ -162,34 +266,22 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         dragging = false
         pressed = true
         running = true
-
-        // Let the capsule and the droplet grow past their parents.
-        root.clipChildren = false
-        (root.parent as? ViewGroup)?.clipChildren = false
-        setBounds(0, 0, root.width, root.height)
         panel.snap(0f)
         press.snap(0f)
         dx.snap(0f)
         dy.snap(0f)
+        show(root)
 
-        if (tabs && selected != null) {
+        if (tabs) {
             root.pivotX = segment.centerX()
             root.pivotY = segment.centerY()
-            val centers = items.map { item -> RectF().also { rectOf(root, item, it) }.centerX() }
-            rectOf(root, selected, rest)
-            drag.range = centers.min()..centers.max()
-            drag.snap(rest.centerX())
             drag.press()
-            drag.update(downTarget?.takeIf { it in items }?.let { item ->
-                RectF().also { rectOf(root, item, it) }.centerX()
-            } ?: event.x)
-            recordScene()
-            hideSelection(root)
+            drag.update(
+                downTarget?.takeIf { it in items }?.let { centerOf(root, it) } ?: event.x
+            )
         } else {
             press.target = 1f
         }
-        root.overlay.add(this)
-        root.viewTreeObserver.addOnPreDrawListener(preDraw)
         ticker.start()
         root.invalidate()
     }
@@ -206,7 +298,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
 
     private fun nearest(x: Float): View? {
         val root = rootRef.get() ?: return null
-        return items.minByOrNull { abs(RectF().also { r -> rectOf(root, it, r) }.centerX() - x) }
+        return items.minByOrNull { abs(centerOf(root, it) - x) }
     }
 
     private fun onFrame() {
@@ -251,32 +343,32 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         running = false
         pressed = false
         ticker.stop()
-        hidden.forEach { it() }
-        hidden.clear()
         val root = rootRef.get() ?: return
         root.scaleX = 1f
         root.scaleY = 1f
         root.translationX = 0f
         root.translationY = 0f
-        root.viewTreeObserver.removeOnPreDrawListener(preDraw)
-        root.overlay.remove(this)
+        // The tab bar droplet stays as the selection, button effects go away.
+        if (tabs) {
+            invalidateSelf()
+        } else {
+            shown = false
+            root.overlay.remove(this)
+        }
     }
 
-    /** Hides the grey selection while the droplet stands in for it. */
+    /** Hides the app's own grey selection for good: the droplet replaces it. */
     private fun hideSelection(root: ViewGroup) {
         forEachView(root) { view ->
-            if (idName(view).contains("indicator")) {
-                val alpha = view.alpha
-                view.alpha = 0f
-                hidden.add { view.alpha = alpha }
-            }
+            if (idName(view).contains("indicator") && view.alpha != 0f) view.alpha = 0f
             val background = view.background
-            if ((view.isSelected || view.isPressed || view.isClickable) && view !== root &&
-                background != null && background !is GlassBackgroundDrawable
+            if (view.isClickable && view !== root && background != null &&
+                background !is GlassBackgroundDrawable && silenced[background] == null
             ) {
-                val alpha = background.alpha
-                background.mutate().alpha = 0
-                hidden.add { view.background?.alpha = alpha }
+                val own = background.mutate()
+                own.alpha = 0
+                silenced[background] = true
+                silenced[own] = true
             }
         }
     }
@@ -288,8 +380,9 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         val canvas = scene.beginRecording()
         try {
             val surface = if (night) 0x66121212 else 0x66FAFAFA
+            val p = drag.pressProgress.coerceIn(0f, 1f)
             Backdrop.of(root).drawScene(
-                canvas, root, surface, tint, 1f + 0.2f * drag.pressProgress
+                canvas, root, surface, tint, 1f + 0.2f * p, blurNode, 8f * dp * (1f - p)
             )
         } finally {
             scene.endRecording()
@@ -299,7 +392,6 @@ internal class Droplet(root: ViewGroup) : Drawable() {
     override fun draw(canvas: Canvas) {
         if (!canvas.isHardwareAccelerated) return
         if (tabs) {
-            drawGlow(canvas, drag.pressProgress, drag.value, segment.centerY())
             drawDroplet(canvas)
         } else {
             drawGlow(canvas, press.value, touchX, touchY)

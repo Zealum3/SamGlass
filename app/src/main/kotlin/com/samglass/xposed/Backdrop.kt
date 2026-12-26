@@ -3,6 +3,8 @@ package com.samglass.xposed
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.graphics.RenderNode
 import android.view.View
 import android.view.ViewGroup
@@ -121,7 +123,8 @@ internal class Backdrop private constructor(root: View) {
 
     /** The backdrop plus the capsule's own content, in root coordinates. Used by the droplet. */
     fun drawScene(
-        canvas: Canvas, root: ViewGroup, surface: Int, tint: Paint, itemScale: Float
+        canvas: Canvas, root: ViewGroup, surface: Int, tint: Paint, itemScale: Float,
+        blurNode: RenderNode, blur: Float
     ) {
         val decor = root.rootView
         val toRoot = Matrix()
@@ -129,10 +132,18 @@ internal class Backdrop private constructor(root: View) {
         if (!toGlobal.invert(toRoot)) return
         val matrix = Matrix().also { decor.transformMatrixToGlobal(it) }
         matrix.postConcat(toRoot)
-        val save = canvas.save()
-        canvas.concat(matrix)
-        if (node.hasDisplayList()) canvas.drawRenderNode(node)
-        canvas.restoreToCount(save)
+        // At rest the selection is frosted, a lifted droplet is perfectly clear.
+        // Only what is behind the capsule is blurred, never its icons.
+        blurNode.setPosition(0, 0, root.width, root.height)
+        blurNode.setRenderEffect(
+            if (blur < 0.5f) null
+            else RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP)
+        )
+        val behind = blurNode.beginRecording()
+        behind.concat(matrix)
+        if (node.hasDisplayList()) behind.drawRenderNode(node)
+        blurNode.endRecording()
+        canvas.drawRenderNode(blurNode)
         canvas.drawColor(surface)
         // Accent colored icons and labels, magnified like the original tabs.
         canvas.saveLayer(null, tint)
