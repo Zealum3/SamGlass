@@ -27,6 +27,11 @@ class HookEntry : IXposedHookLoadPackage {
     private var debugFireCount = 0
 
     override fun handleLoadPackage(lpparam: LoadPackageParam) {
+        // Search fields are ordinary views, so this runs with or without sesl9-material.
+        if (Build.VERSION.SDK_INT >= 31 && lpparam.packageName in SearchGlass.PACKAGES) {
+            SearchGlass.hook()
+        }
+
         val floatingGroupLayoutClass = try {
             XposedHelpers.findClass(FLOATING_GROUP_LAYOUT_CLASS, lpparam.classLoader)
         } catch (t: Throwable) {

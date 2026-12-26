@@ -25,5 +25,7 @@
         <item>com.samsung.android.app.smartcapture</item>
         <item>com.samsung.android.app.watchmanager</item>
         <item>com.samsung.android.weather</item>
+        <item>com.android.settings</item>
+        <item>com.sec.android.app.launcher</item>
     </string-array>
 </resources>
