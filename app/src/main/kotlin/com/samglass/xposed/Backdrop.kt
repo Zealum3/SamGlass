@@ -130,11 +130,30 @@ internal class Backdrop private constructor(root: View) {
         canvas.concat(matrix)
         if (node.hasDisplayList()) canvas.drawRenderNode(node)
         canvas.restoreToCount(save)
-        root.background?.draw(canvas)
-        for (i in 0 until root.childCount) {
-            drawChild(canvas, root.getChildAt(i)) { c, v -> v.draw(c) }
+        drawSharp(canvas, root)
+    }
+
+    /**
+     * Draws a view's content without any glass background, which is blurred. The droplet must
+     * show a sharp picture. View.draw reuses cached background display lists, so glass views
+     * have to be walked by hand.
+     */
+    private fun drawSharp(canvas: Canvas, view: View) {
+        if (!hasGlass(view)) {
+            view.draw(canvas)
+            return
+        }
+        if (view.background !is GlassBackgroundDrawable) view.background?.draw(canvas)
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                drawChild(canvas, view.getChildAt(i)) { c, v -> drawSharp(c, v) }
+            }
         }
     }
+
+    private fun hasGlass(view: View): Boolean =
+        view.background is GlassBackgroundDrawable ||
+            view is ViewGroup && (0 until view.childCount).any { hasGlass(view.getChildAt(it)) }
 
     val decorView: View? get() = rootRef.get()?.rootView
 
