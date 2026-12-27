@@ -100,6 +100,10 @@ internal class Droplet(root: ViewGroup) : Drawable() {
     private var dumped = false
     private var shown = false
     private var releasedAt = 0L
+    private var hopping = false
+    private var hopFrom: View? = null
+    private var hopTo: View? = null
+    private val unhide = mutableListOf<() -> Unit>()
     private var expected: View? = null
     private var shiftX = 0f
     private var shiftY = 0f
@@ -115,7 +119,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
     private val preDraw = ViewTreeObserver.OnPreDrawListener {
         val root = rootRef.get()
         if (root != null) {
-            if (!pressed) refresh(root)
+            if (!pressed && !hopping) refresh(root)
             if (tabs) recordScene()
         }
         true
@@ -127,7 +131,12 @@ internal class Droplet(root: ViewGroup) : Drawable() {
             override fun onViewAttachedToWindow(v: View) = attach()
             override fun onViewDetachedFromWindow(v: View) {
                 if (running) finish()
+        if (hopping) endHop()
+        hopTo = null
                 remove()
+                if (hopping) endHop()
+                hopTo = null
+                hopFrom = null
                 items = emptyList()
                 expected = null
                 restore()
@@ -179,11 +188,9 @@ internal class Droplet(root: ViewGroup) : Drawable() {
             if (expected == null && waited > SETTLE_MS || waited > GIVE_UP_MS) {
                 expected = null
                 drag.range = range(root)
-                val distance = abs(drag.target - x)
-                if (distance > 1f) {
+                if (abs(drag.target - x) > 1f) {
                     running = true
-                    // A bold label only nudges the tab: slide there without lifting again.
-                    if (distance > rest.width() / 2f) drag.animateTo(x) else drag.update(x)
+                    drag.update(x) // slide without lifting, a second lift looks like a jump
                 }
             }
         }
@@ -228,6 +235,10 @@ internal class Droplet(root: ViewGroup) : Drawable() {
 
     fun onTouch(event: MotionEvent) {
         val root = rootRef.get() ?: return
+        if (hopTo != null && event.actionMasked != MotionEvent.ACTION_DOWN) {
+            tapStrip(root, event)
+            return
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> down(root, event)
             MotionEvent.ACTION_MOVE -> if (pressed) {
@@ -279,7 +290,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         if (running) finish()
         dump(root)
         refresh(root)
-        rectOf(root, found, segment)
+        segment.set(boundsIn(root, found))
 
         downX = event.x
         downRawX = event.rawX
@@ -287,9 +298,15 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         lastRawX = event.rawX
         touchX = event.x
         touchY = event.y
-        // A scrolling tab strip only scrolls.
-        if (scrollable && found.width >= root.width * 0.5f) return
-        downTarget = clickableAt(root, event.x, event.y)
+        // A scrolling tab strip scrolls; on a tap the droplet hops to the tapped tab.
+        if (scrollable && found.width >= root.width * 0.4f) {
+            downRawX = event.rawX
+            downRawY = event.rawY
+            prepareHop(root, event.x, event.y)
+            return
+        }
+        downTarget = items.firstOrNull { boundsIn(root, it).contains(event.x, event.y) }
+            ?: clickableAt(root, event.x, event.y)
         dragging = false
         pressed = true
         running = true
@@ -306,9 +323,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
             downTarget?.takeIf { it in items }?.let { drag.update(centerOf(root, it)) }
         } else {
             // The buttons may live outside the glass container, so look around it too.
-            var around: View = root
-            repeat(3) { around = around.parent as? View ?: around }
-            collect(around, root)
+            collect(root.rootView, root)
             XposedBridge.log("[SamGlass] press moves: " + moved.joinToString {
                 it.view.javaClass.simpleName + " " + it.view.width + "x" + it.view.height
             })
@@ -336,6 +351,10 @@ internal class Droplet(root: ViewGroup) : Drawable() {
     private fun onFrame() {
         val root = rootRef.get() ?: return
         if (!running) return
+        if (hopping) {
+            followHop(root)
+            return
+        }
         if (tabs) transformBar(root) else transformButton()
         invalidateSelf()
         val done = !pressed && panel.settled && dx.settled && dy.settled && press.settled &&
@@ -433,6 +452,75 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         }
         scrollable = false
         return false
+    }
+
+    private fun prepareHop(root: ViewGroup, x: Float, y: Float) {
+        val from = firstView(root) {
+            it !== root && it.isSelected && it.isClickable &&
+                boundsIn(root, it).let { b -> segment.contains(b.centerX(), b.centerY()) }
+        } ?: return
+        val group = from.parent as? ViewGroup ?: return
+        val to = (0 until group.childCount).map { group.getChildAt(it) }
+            .firstOrNull { it.isClickable && boundsIn(root, it).contains(x, y) } ?: return
+        if (to === from) return
+        hopFrom = from
+        hopTo = to
+    }
+
+    private fun tapStrip(root: ViewGroup, event: MotionEvent) {
+        val moved = abs(event.rawX - downRawX) > slop || abs(event.rawY - downRawY) > slop
+        if (moved || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            hopTo = null // the finger is scrolling the strip
+        } else if (event.actionMasked == MotionEvent.ACTION_UP) {
+            startHop(root)
+        }
+    }
+
+    private fun startHop(root: ViewGroup) {
+        val from = hopFrom ?: return
+        val to = hopTo ?: return
+        val start = boundsIn(root, from)
+        val end = boundsIn(root, to)
+        hopping = true
+        running = true
+        tabs = true
+        items = listOf(from, to)
+        rest.set(end.left, segment.top + 4f * dp, end.right, segment.bottom - 4f * dp)
+        for (item in items) {
+            val background = item.background ?: continue
+            if (background is GlassBackgroundDrawable) continue
+            val alpha = background.alpha
+            background.mutate().alpha = 0
+            unhide.add { item.background?.alpha = alpha }
+        }
+        show(root)
+        drag.range = minOf(start.centerX(), end.centerX()) - root.width..
+            maxOf(start.centerX(), end.centerX()) + root.width
+        drag.snap(start.centerX())
+        drag.press()
+        drag.update(end.centerX())
+        drag.release()
+        recordScene()
+    }
+
+    private fun followHop(root: ViewGroup) {
+        val to = hopTo ?: return
+        // The strip may scroll the tapped tab into the middle meanwhile.
+        val end = boundsIn(root, to)
+        rest.set(end.left, rest.top, end.right, rest.bottom)
+        if (abs(drag.target - end.centerX()) > 1f) drag.update(end.centerX())
+        invalidateSelf()
+        if (drag.pressProgress < 0.01f && abs(drag.value - drag.target) < 0.5f) endHop()
+    }
+
+    private fun endHop() {
+        hopping = false
+        running = false
+        hopTo = null
+        hopFrom = null
+        unhide.forEach { it() }
+        unhide.clear()
+        remove()
     }
 
     private fun finish() {

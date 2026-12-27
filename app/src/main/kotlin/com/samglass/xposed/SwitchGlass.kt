@@ -114,7 +114,7 @@ internal object SwitchGlass {
         private var lifted = false
         private var thumbAlpha = 255
         private val drag: DampedDrag =
-            DampedDrag(position(view.isChecked), 0f..1f, 1.5f) { ref.get()?.invalidate() }
+            DampedDrag(position(view.isChecked), 0f..1f, 1.45f) { ref.get()?.invalidate() }
         private val lens = RenderNode("SamGlassKnob")
         private val shader = RuntimeShader(RoundedRectRefractionWithDispersionShaderString)
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -215,8 +215,13 @@ internal object SwitchGlass {
                 if (lifted) {
                     thumbAlpha = thumb.alpha
                     thumb.alpha = 0
-                    (view.parent as? ViewGroup)?.clipChildren = false
-                    (view.parent?.parent as? ViewGroup)?.clipChildren = false
+                    var parent = view.parent
+                    repeat(5) {
+                        val group = parent as? ViewGroup ?: return@repeat
+                        group.clipChildren = false
+                        group.clipToPadding = false
+                        parent = group.parent
+                    }
                 } else {
                     thumb.alpha = thumbAlpha
                 }
@@ -234,7 +239,7 @@ internal object SwitchGlass {
             val rtl = view.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
             val t = if (rtl) 1f - drag.value else drag.value
             val rest = minOf(thumb.bounds.height(), area.height()).toFloat()
-                .takeIf { it > 0f } ?: area.height().toFloat()
+                .takeIf { it > 0f }?.times(0.9f) ?: (area.height() * 0.9f)
             val start = area.left + area.height() / 2f
             val end = area.right - area.height() / 2f
             val x = start + (end - start) * t
@@ -264,7 +269,7 @@ internal object SwitchGlass {
             val night = view.resources.configuration.uiMode and 0x30 == 0x20
             content.drawColor(if (night) 0xFF17171A.toInt() else 0xFFFFFFFF.toInt())
             // The track seen through the drop, a little smaller like in the original.
-            content.scale(0.75f, 0.75f - 0.1f * (1f - p), area.exactCenterX(), area.exactCenterY())
+            content.scale(1f, 0.85f, area.exactCenterX(), area.exactCenterY())
             track.draw(content)
             lens.endRecording()
 

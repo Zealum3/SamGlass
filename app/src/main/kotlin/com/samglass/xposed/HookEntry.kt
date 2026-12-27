@@ -43,6 +43,7 @@ class HookEntry : IXposedHookLoadPackage {
 
         log("sesl9-material found in ${lpparam.packageName}, hooking onLayout")
 
+        SamsungBlur.hook()
         if (Build.VERSION.SDK_INT >= 33) Droplets.hook()
 
         XposedBridge.hookAllMethods(
@@ -101,6 +102,8 @@ class HookEntry : IXposedHookLoadPackage {
             host.background = GlassBackgroundDrawable(host, root)
             host.setPadding(padding.left, padding.top, padding.right, padding.bottom)
             if (host !== view) view.background = null
+            SamsungBlur.remove(view)
+            SamsungBlur.remove(host)
             log("reskinned a '${view.tag}' segment (${view.width}x${view.height})")
         }
     }

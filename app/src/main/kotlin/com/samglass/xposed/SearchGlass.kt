@@ -38,6 +38,7 @@ internal object SearchGlass {
 
     fun hook() {
         XposedBridge.log("[SamGlass] pill glass loaded")
+        SamsungBlur.hook()
         if (Build.VERSION.SDK_INT >= 33) Droplets.hook()
         XposedHelpers.findAndHookMethod(
             Activity::class.java,
@@ -83,7 +84,7 @@ internal object SearchGlass {
         if (view.context.packageName == STORE &&
             view.javaClass.name.endsWith(".BottomNavigationView")
         ) {
-            if (view is ViewGroup && view.width > 0 && view.background != null) {
+            if (view is ViewGroup && view.width > 0) {
                 if (view.background !is GlassBackgroundDrawable) {
                     setGlass(view)
                     XposedBridge.log("[SamGlass] glass on the store's bottom bar")
@@ -173,6 +174,7 @@ internal object SearchGlass {
         val right = view.paddingRight
         val bottom = view.paddingBottom
         view.background = GlassBackgroundDrawable(view, view)
+        SamsungBlur.remove(view)
         view.backgroundTintList = null
         view.setPadding(left, top, right, bottom)
     }
