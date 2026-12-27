@@ -41,18 +41,9 @@ internal object SwitchGlass {
         XposedHelpers.findAndHookMethod(
             Activity::class.java, "dispatchTouchEvent", MotionEvent::class.java,
             object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+                override fun afterHookedMethod(param: MethodHookParam) = safely {
                     val activity = param.thisObject as? Activity ?: return
-                    val event = param.args[0] as MotionEvent
-                    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                        downX = event.rawX
-                        downY = event.rawY
-                    } else if (event.actionMasked == MotionEvent.ACTION_UP &&
-                        hypot(event.rawX - downX, event.rawY - downY) <=
-                        ViewConfiguration.get(activity).scaledTouchSlop
-                    ) {
-                        tapTime = SystemClock.uptimeMillis()
-                    }
+                    onTouch(activity, param.args[0] as MotionEvent)
                 }
             }
         )
@@ -69,6 +60,35 @@ internal object SwitchGlass {
             }
         )
         XposedBridge.log("[SamGlass] glass switches on")
+    }
+
+    private var held: Knob? = null
+
+    private fun onTouch(activity: Activity, event: MotionEvent) {
+        val slop = ViewConfiguration.get(activity).scaledTouchSlop
+        val dx = event.rawX - downX
+        val dy = event.rawY - downY
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.rawX
+                downY = event.rawY
+                held = knobs.values.firstOrNull { it.isAt(event.rawX, event.rawY) }
+                held?.down()
+            }
+            MotionEvent.ACTION_MOVE -> held?.let {
+                if (abs(dx) > slop && abs(dx) > abs(dy)) it.startDrag()
+                it.move(dx)
+            }
+            MotionEvent.ACTION_UP -> {
+                if (hypot(dx, dy) <= slop) tapTime = SystemClock.uptimeMillis()
+                held?.up()
+                held = null
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                held?.cancel()
+                held = null
+            }
+        }
     }
 
     private fun knob(param: XC_MethodHook.MethodHookParam): Knob? {
@@ -102,8 +122,75 @@ internal object SwitchGlass {
         private fun position(on: Boolean) = if (on) 1f else 0f
 
         private val active
-            get() = pressed || drag.pressProgress > 0.02f ||
+            get() = touching || pressed || drag.pressProgress > 0.02f ||
                 abs(drag.value - drag.target) > 0.02f || abs(drag.scaleX - 1f) > 0.02f
+
+        private var touching = false
+        private var dragging = false
+        private var startValue = 0f
+        private val rim = RuntimeShader(DefaultHighlightShaderString)
+        private val shape = Path()
+        private val inner = Path()
+
+        fun isAt(x: Float, y: Float): Boolean {
+            val view = ref.get() ?: return false
+            if (!view.isShown || !view.isEnabled || !view.hasWindowFocus()) return false
+            val at = IntArray(2).also { view.getLocationOnScreen(it) }
+            val slack = 10f * dp
+            return x >= at[0] - slack && x <= at[0] + view.width + slack &&
+                y >= at[1] - slack && y <= at[1] + view.height + slack
+        }
+
+        fun down() {
+            touching = true
+            dragging = false
+            startValue = position(checked)
+            drag.press()
+        }
+
+        fun startDrag() {
+            if (dragging) return
+            dragging = true
+            ref.get()?.parent?.requestDisallowInterceptTouchEvent(true)
+        }
+
+        /** The drop follows the finger. */
+        fun move(dx: Float) {
+            val view = ref.get() ?: return
+            if (!dragging) return
+            val track = XposedHelpers.getObjectField(view, "mTrackDrawable") as? Drawable ?: return
+            val travel = (track.bounds.width() - track.bounds.height()).coerceAtLeast(1)
+            val rtl = view.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
+            drag.update(startValue + (if (rtl) -dx else dx) / travel)
+        }
+
+        fun up() {
+            val view = ref.get() ?: return
+            touching = false
+            if (dragging) {
+                dragging = false
+                val wanted = drag.target >= 0.5f
+                drag.update(position(wanted))
+                // The switch or its row may click by itself: only fix up what is left.
+                view.postDelayed({
+                    if (view.isChecked != wanted) {
+                        var target: android.view.View? = view
+                        while (target != null && !target.isClickable) {
+                            target = target.parent as? android.view.View
+                        }
+                        target?.performClick()
+                    }
+                }, 120)
+            }
+            drag.release()
+        }
+
+        fun cancel() {
+            touching = false
+            dragging = false
+            drag.update(position(checked))
+            drag.release()
+        }
 
         /** Runs before the switch draws: follow its state and hide the solid knob. */
         fun prepare() {
@@ -111,9 +198,14 @@ internal object SwitchGlass {
             if (view.isChecked != checked) {
                 checked = view.isChecked
                 val tapped = SystemClock.uptimeMillis() - tapTime < 700 && view.isShown
-                if (tapped) drag.animateTo(position(checked)) else drag.snap(position(checked))
+                when {
+                    dragging -> {} // the finger decides where the drop is
+                    touching -> drag.update(position(checked))
+                    tapped || active -> drag.animateTo(position(checked))
+                    else -> drag.snap(position(checked))
+                }
             }
-            if (view.isPressed != pressed) {
+            if (!touching && view.isPressed != pressed) {
                 pressed = view.isPressed
                 if (pressed) drag.press() else drag.release()
             }
@@ -124,6 +216,7 @@ internal object SwitchGlass {
                     thumbAlpha = thumb.alpha
                     thumb.alpha = 0
                     (view.parent as? ViewGroup)?.clipChildren = false
+                    (view.parent?.parent as? ViewGroup)?.clipChildren = false
                 } else {
                     thumb.alpha = thumbAlpha
                 }
@@ -167,8 +260,11 @@ internal object SwitchGlass {
             lens.setClipToOutline(true)
             val content = lens.beginRecording()
             content.translate(-left.toFloat(), -top.toFloat())
+            // The card behind the switch, so the rim has something to bend everywhere.
+            val night = view.resources.configuration.uiMode and 0x30 == 0x20
+            content.drawColor(if (night) 0xFF17171A.toInt() else 0xFFFFFFFF.toInt())
             // The track seen through the drop, a little smaller like in the original.
-            content.scale(0.75f, 0.75f, area.exactCenterX(), area.exactCenterY())
+            content.scale(0.75f, 0.75f - 0.1f * (1f - p), area.exactCenterX(), area.exactCenterY())
             track.draw(content)
             lens.endRecording()
 
@@ -180,12 +276,38 @@ internal object SwitchGlass {
             canvas.drawRoundRect(l, u, l + w, u + h, radius, radius, paint)
             paint.clearShadowLayer()
             canvas.drawRenderNode(lens)
-            paint.color = Color.argb((255 - 225 * p).toInt(), 255, 255, 255)
+            // White at rest, clear glass when lifted.
+            paint.color = Color.argb((255 * (1f - p)).toInt(), 255, 255, 255)
             canvas.drawRoundRect(l, u, l + w, u + h, radius, radius, paint)
+            if (p <= 0f) return
+            val save = canvas.save()
+            canvas.translate(l, u)
+            shape.rewind()
+            shape.addRoundRect(0f, 0f, w.toFloat(), h.toFloat(), radius, radius, Path.Direction.CW)
+            canvas.clipPath(shape)
+            inner.rewind()
+            inner.fillType = Path.FillType.EVEN_ODD
+            inner.addRect(-20f * dp, -20f * dp, w + 20f * dp, h + 20f * dp, Path.Direction.CW)
+            inner.addPath(shape, 0f, 4f * dp * p)
+            paint.color = Color.argb((60 * p).toInt(), 0, 0, 0)
+            paint.maskFilter = BlurMaskFilter(4f * dp, BlurMaskFilter.Blur.NORMAL)
+            canvas.drawPath(inner, paint)
+            rim.setFloatUniform("size", w.toFloat(), h.toFloat())
+            rim.setFloatUniform("cornerRadii", radius, radius, radius, radius)
+            rim.setColorUniform("color", Color.WHITE)
+            rim.setFloatUniform("angle", (Math.PI / 4).toFloat())
+            rim.setFloatUniform("falloff", 1f)
             paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 1f * dp
-            paint.color = Color.argb((150 * p).toInt(), 255, 255, 255)
-            canvas.drawRoundRect(l, u, l + w, u + h, radius, radius, paint)
+            paint.strokeWidth = 3f * dp
+            paint.color = Color.argb((230 * p).toInt(), 255, 255, 255)
+            paint.blendMode = BlendMode.PLUS
+            paint.shader = rim
+            paint.maskFilter = BlurMaskFilter(0.5f * dp, BlurMaskFilter.Blur.NORMAL)
+            canvas.drawPath(shape, paint)
+            paint.shader = null
+            paint.maskFilter = null
+            paint.blendMode = BlendMode.SRC_OVER
+            canvas.restoreToCount(save)
         }
     }
 }
