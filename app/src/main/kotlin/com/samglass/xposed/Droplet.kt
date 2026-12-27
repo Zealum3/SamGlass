@@ -347,7 +347,8 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         root.scaleX = 1f
         root.scaleY = 1f
         root.translationX = 0f
-        root.translationY = 0f
+        // Tab bars keep their own vertical position (some slide away on scroll).
+        if (!tabs) root.translationY = 0f
         // The tab bar droplet stays as the selection, button effects go away.
         if (tabs) {
             invalidateSelf()

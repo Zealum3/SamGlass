@@ -1,6 +1,8 @@
 package com.samglass.xposed
 
 import android.app.Activity
+import android.graphics.drawable.RippleDrawable
+import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -12,7 +14,8 @@ import de.robv.android.xposed.XposedHelpers
 import java.util.WeakHashMap
 
 /**
- * Makes the search pill at the bottom of Settings, My Files and the launcher glass.
+ * Makes the pills at the bottom of some Samsung apps glass: search fields, the calendar's
+ * "add" bar and the gallery's tab bar.
  * Class names differ between these apps, so the pill is recognised by what it looks like:
  * a wide, low view near the bottom, with its own background and a "search" label inside.
  */
@@ -21,12 +24,17 @@ internal object SearchGlass {
     val PACKAGES = setOf(
         "com.android.settings",
         "com.sec.android.app.myfiles",
-        "com.sec.android.app.launcher"
+        "com.sec.android.app.launcher",
+        "com.samsung.android.app.galaxyfinder",
+        "com.android.settings.intelligence",
+        "com.samsung.android.calendar",
+        "com.sec.android.gallery3d"
     )
-    private val LABELS = listOf("поиск", "search", "искать")
+    private val LABELS = listOf("поиск", "search", "искать", "добав", "add on", "снимки", "альбомы", "pictures", "albums")
     private val watched = WeakHashMap<View, Boolean>()
 
     fun hook() {
+        if (Build.VERSION.SDK_INT >= 33) Droplets.hook()
         XposedHelpers.findAndHookMethod(
             Activity::class.java,
             "onPostResume",
@@ -60,7 +68,11 @@ internal object SearchGlass {
                 setGlass(view)
                 XposedBridge.log("[SamGlass] search glass on ${view.javaClass.name}")
             }
-            if (view is ViewGroup) clearInner(view, view)
+            if (view is ViewGroup) {
+                clearInner(view, view)
+                // A pill with tabs also gets the droplet.
+                if (Build.VERSION.SDK_INT >= 33) Droplets.register(view)
+            }
             return
         }
         if (view is ViewGroup) {
@@ -69,28 +81,34 @@ internal object SearchGlass {
     }
 
     private fun isPill(view: View, decor: View): Boolean {
-        if (view.background == null) return false
+        val background = view.background ?: return false
+        // A ripple without layers is an invisible touch area, often lying over the text.
+        if (background is RippleDrawable && background.numberOfLayers == 0) return false
         val dp = view.resources.displayMetrics.density
         if (view.height < 36 * dp || view.height > 76 * dp) return false
-        if (view.width < decor.width * 0.5f || view.width > decor.width * 0.92f) return false
+        if (view.width < decor.width * 0.5f || view.width > decor.width * 0.96f) return false
         val location = IntArray(2).also { view.getLocationInWindow(it) }
-        if (location[1] + view.height / 2 < decor.height * 0.75f) return false
-        return isSearch(view)
+        // With the keyboard open the field sits around the middle of the screen.
+        if (location[1] + view.height / 2 < decor.height * 0.4f) return false
+        // The label must be drawn above this background: inside it or in a later sibling.
+        if (hasLabel(view)) return true
+        val parent = view.parent as? ViewGroup ?: return false
+        if (parent.height > view.height * 1.5f) return false
+        return (parent.indexOfChild(view) + 1 until parent.childCount)
+            .any { hasLabel(parent.getChildAt(it)) }
     }
 
-    private fun isSearch(view: View): Boolean {
+    private fun hasLabel(view: View): Boolean {
+        if (view.visibility != View.VISIBLE) return false
         val words = mutableListOf<CharSequence?>(view.contentDescription)
         if (view is TextView) {
             words.add(view.hint)
             words.add(view.text)
         }
-        if (view.id != View.NO_ID) {
-            words.add(runCatching { view.resources.getResourceEntryName(view.id) }.getOrNull())
-        }
         if (words.any { word -> LABELS.any { word?.contains(it, ignoreCase = true) == true } }) {
             return true
         }
-        return view is ViewGroup && (0 until view.childCount).any { isSearch(view.getChildAt(it)) }
+        return view is ViewGroup && (0 until view.childCount).any { hasLabel(view.getChildAt(it)) }
     }
 
     private fun setGlass(view: View) {

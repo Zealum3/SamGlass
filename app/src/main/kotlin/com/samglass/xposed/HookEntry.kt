@@ -1,7 +1,7 @@
 package com.samglass.xposed
 
+import android.graphics.Rect
 import android.os.Build
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.annotation.RequiresApi
@@ -10,7 +10,6 @@ import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam
-import java.util.WeakHashMap
 
 private const val TAG = "SamGlass"
 
@@ -40,8 +39,7 @@ class HookEntry : IXposedHookLoadPackage {
 
         log("sesl9-material found in ${lpparam.packageName}, hooking onLayout")
 
-        val droplets = WeakHashMap<View, Droplet>()
-        if (Build.VERSION.SDK_INT >= 33) hookTouches(floatingGroupLayoutClass, droplets)
+        if (Build.VERSION.SDK_INT >= 33) Droplets.hook()
 
         XposedBridge.hookAllMethods(
             floatingGroupLayoutClass,
@@ -56,7 +54,7 @@ class HookEntry : IXposedHookLoadPackage {
                         }
                         reskinProjectionViews(root)
                         if (Build.VERSION.SDK_INT >= 33 && root is ViewGroup) {
-                            droplets.getOrPut(root) { Droplet(root) }.attach()
+                            Droplets.register(root)
                         }
                     } catch (t: Throwable) {
                         log("reskin failed in ${lpparam.packageName}: $t")
@@ -66,33 +64,17 @@ class HookEntry : IXposedHookLoadPackage {
         )
     }
 
-    @RequiresApi(33)
-    private fun hookTouches(capsuleClass: Class<*>, droplets: WeakHashMap<View, Droplet>) {
-        XposedHelpers.findAndHookMethod(
-            ViewGroup::class.java,
-            "dispatchTouchEvent",
-            MotionEvent::class.java,
-            object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    val root = param.thisObject as? ViewGroup ?: return
-                    if (!capsuleClass.isInstance(root)) return
-                    try {
-                        droplets.getOrPut(root) { Droplet(root) }
-                            .onTouch(param.args[0] as MotionEvent)
-                    } catch (t: Throwable) {
-                        log("droplet failed: $t")
-                    }
-                }
-            }
-        )
-    }
-
     private fun reskinProjectionViews(root: ViewGroup) {
         forEachDescendant(root) { view ->
-            if (view.tag in PROJECTION_TAGS && view.background !is GlassBackgroundDrawable) {
-                view.setBackground(GlassBackgroundDrawable(view, root))
-                log("reskinned a '${view.tag}' segment (${view.width}x${view.height})")
-            }
+            if (view.tag !in PROJECTION_TAGS) return@forEachDescendant
+            // Usually the segment itself; its content holder if the segment lies on top of it.
+            val host = Layers.hostFor(view) ?: return@forEachDescendant
+            if (host.background is GlassBackgroundDrawable) return@forEachDescendant
+            val padding = Rect(host.paddingLeft, host.paddingTop, host.paddingRight, host.paddingBottom)
+            host.background = GlassBackgroundDrawable(host, root)
+            host.setPadding(padding.left, padding.top, padding.right, padding.bottom)
+            if (host !== view) view.background = null
+            log("reskinned a '${view.tag}' segment (${view.width}x${view.height})")
         }
     }
 
