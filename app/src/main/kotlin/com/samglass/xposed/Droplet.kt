@@ -324,7 +324,13 @@ internal class Droplet(root: ViewGroup) : Drawable() {
             downTarget?.takeIf { it in items }?.let { drag.update(centerOf(root, it)) }
         } else {
             // The buttons may live outside the glass container, so look around it too.
-            collect(root.rootView, root)
+            // One segment: move the whole container, so its layers cannot come apart.
+            // Several (back arrow and menu): move only what lies on the touched one.
+            if (separateSegments(root) < 2) {
+                moveWhole(root)
+            } else {
+                collect(root.rootView, root)
+            }
             XposedBridge.log("[SamGlass] press moves: " + moved.joinToString {
                 it.view.javaClass.simpleName + " " + it.view.width + "x" + it.view.height
             })
@@ -414,6 +420,21 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         } else if (view is ViewGroup) {
             for (i in 0 until view.childCount) collect(view.getChildAt(i), root)
         }
+    }
+
+    private fun separateSegments(root: ViewGroup): Int {
+        val areas = mutableListOf<RectF>()
+        for (segment in FloatingRoots.segments(root)) {
+            val area = boundsIn(root, segment)
+            if (areas.none { RectF.intersects(it, area) }) areas.add(area)
+        }
+        return areas.size
+    }
+
+    private fun moveWhole(root: View) {
+        moved.add(Moved(root, root.translationX, root.translationY, root.pivotX, root.pivotY))
+        root.pivotX = segment.centerX()
+        root.pivotY = segment.centerY()
     }
 
     /** Where a view is, in the coordinates of the glass container. */
@@ -600,8 +621,10 @@ internal class Droplet(root: ViewGroup) : Drawable() {
             drawDroplet(canvas)
         } else {
             val save = canvas.save()
-            canvas.translate(shiftX, shiftY)
-            canvas.scale(stretchX, stretchY, segment.centerX(), segment.centerY())
+            if (moved.none { it.view === rootRef.get() }) {
+                canvas.translate(shiftX, shiftY)
+                canvas.scale(stretchX, stretchY, segment.centerX(), segment.centerY())
+            }
             drawGlow(canvas, press.value, touchX, touchY)
             canvas.restoreToCount(save)
         }

@@ -29,6 +29,8 @@ class HookEntry : IXposedHookLoadPackage {
     private var debugFireCount = 0
 
     override fun handleLoadPackage(lpparam: LoadPackageParam) {
+        // Shows in the LSPosed log whether the module runs in an app at all.
+        log("v0.18 loaded in ${lpparam.packageName}")
         if (Build.VERSION.SDK_INT >= 33 && lpparam.packageName in SWITCH_PACKAGES) {
             SwitchGlass.hook(lpparam.classLoader)
         }
@@ -58,6 +60,7 @@ class HookEntry : IXposedHookLoadPackage {
                             log("onLayout fired on ${root.javaClass.name}, childCount=${root.childCount}")
                         }
                         reskinProjectionViews(root)
+                        if (root is ViewGroup) FloatingRoots.removeSecondPills(root)
                         if (Build.VERSION.SDK_INT >= 33 && root is ViewGroup) {
                             Droplets.register(root)
                         }
@@ -106,6 +109,7 @@ class HookEntry : IXposedHookLoadPackage {
                 view.background = null
             }
             SamsungBlur.protect(host)
+            FloatingRoots.add(root)
             log("reskinned a '${view.tag}' segment (${view.width}x${view.height})")
         }
     }

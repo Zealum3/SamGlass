@@ -70,6 +70,8 @@ internal object SearchGlass {
 
     private fun apply(view: View, decor: View) {
         if (view.visibility != View.VISIBLE) return
+        // The floating container has its own glass under this content.
+        if (FloatingRoots.covers(view)) return
         // Settings search: the grey pill is its own layer behind a transparent SearchView.
         // Known by class name, so no guessing by shape is needed.
         if (view.javaClass.name.endsWith(".VisualEffectView")) {
