@@ -305,7 +305,13 @@ internal class Droplet(root: ViewGroup) : Drawable() {
             drag.press()
             downTarget?.takeIf { it in items }?.let { drag.update(centerOf(root, it)) }
         } else {
-            collect(root, root)
+            // The buttons may live outside the glass container, so look around it too.
+            var around: View = root
+            repeat(3) { around = around.parent as? View ?: around }
+            collect(around, root)
+            XposedBridge.log("[SamGlass] press moves: " + moved.joinToString {
+                it.view.javaClass.simpleName + " " + it.view.width + "x" + it.view.height
+            })
             press.target = 1f
         }
         ticker.start()
@@ -372,18 +378,31 @@ internal class Droplet(root: ViewGroup) : Drawable() {
     /** The views lying on the segment: its glass, its buttons, but not its neighbours. */
     private fun collect(view: View, root: ViewGroup) {
         if (view.visibility != View.VISIBLE || view.width == 0) return
-        val area = RectF().also { rectOf(root, view, it) }
+        // Scrolling content passes under the capsule and is not part of it.
+        val name = view.javaClass.name
+        if (name.contains("RecyclerView") || name.contains("ScrollView")) return
+        val area = boundsIn(root, view)
+        // Icons and menu items are often a bit taller than the glass under them.
         val slack = 4f * dp
-        val inside = area.left >= segment.left - slack && area.right <= segment.right + slack &&
-            area.top >= segment.top - slack && area.bottom <= segment.bottom + slack
+        val inside = segment.contains(area.centerX(), area.centerY()) &&
+            area.width() <= segment.width() + slack && area.height() <= segment.height() * 1.7f
         if (inside) {
             moved.add(Moved(view, view.translationX, view.translationY, view.pivotX, view.pivotY))
             view.pivotX = segment.centerX() - area.left
             view.pivotY = segment.centerY() - area.top
-        } else if (view is ViewGroup && RectF.intersects(area, segment)) {
-            view.clipChildren = false
+            (view.parent as? ViewGroup)?.clipChildren = false
+        } else if (view is ViewGroup) {
             for (i in 0 until view.childCount) collect(view.getChildAt(i), root)
         }
+    }
+
+    /** Where a view is, in the coordinates of the glass container. */
+    private fun boundsIn(root: View, view: View): RectF {
+        val own = IntArray(2).also { view.getLocationInWindow(it) }
+        val base = IntArray(2).also { root.getLocationInWindow(it) }
+        val left = (own[0] - base[0]).toFloat()
+        val top = (own[1] - base[1]).toFloat()
+        return RectF(left, top, left + view.width, top + view.height)
     }
 
     private fun restore() {

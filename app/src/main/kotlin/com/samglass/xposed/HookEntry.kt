@@ -19,6 +19,8 @@ private const val TAG = "SamGlass"
 // out to be something else in the library, not an actual View.setTag value).
 private val PROJECTION_TAGS = setOf("start_first", "end_first", "start_second", "end_second")
 
+private val SWITCH_PACKAGES = setOf("com.android.settings")
+
 private const val FLOATING_PACKAGE =
     "com.google.android.material.oneui.floatingactioncontainer"
 
@@ -27,6 +29,10 @@ class HookEntry : IXposedHookLoadPackage {
     private var debugFireCount = 0
 
     override fun handleLoadPackage(lpparam: LoadPackageParam) {
+        if (Build.VERSION.SDK_INT >= 33 && lpparam.packageName in SWITCH_PACKAGES) {
+            SwitchGlass.hook(lpparam.classLoader)
+        }
+
         // Search fields are ordinary views, so this runs with or without sesl9-material.
         if (Build.VERSION.SDK_INT >= 31 && lpparam.packageName in SearchGlass.PACKAGES) {
             SearchGlass.hook()
