@@ -96,6 +96,13 @@ class GlassBackgroundDrawable(host: View, floatingRoot: View) : Drawable() {
             paint.style = Paint.Style.FILL
             paint.color = if (night) SURFACE_COLOR_NIGHT else SURFACE_COLOR
             canvas.drawRoundRect(RectF(bounds), radius, radius, paint)
+            paint.color = if (night) 0x1AFFFFFF else 0x14000000
+            canvas.drawRoundRect(RectF(bounds), radius, radius, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 1.5f * dp
+            paint.color = if (night) 0x8CFFFFFF.toInt() else 0x66000000
+            canvas.drawRoundRect(RectF(bounds), radius, radius, paint)
+            paint.style = Paint.Style.FILL
             return true
         }
 

@@ -642,7 +642,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
             val p = drag.pressProgress.coerceIn(0f, 1f)
             Backdrop.of(root).drawScene(
                 canvas, root, if (hopping) 0 else surface, if (hopping) plain else tint,
-                if (hopping) 1f else 1f + 0.2f * p, blurNode,
+                if (hopping) 1f else 1f + 0.08f * p, blurNode,
                 if (hopping) 0f else 8f * dp * (1f - p)
             )
         } finally {
@@ -726,10 +726,10 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         lensShader.setFloatUniform("size", w.toFloat(), h.toFloat())
         lensShader.setFloatUniform("offset", 0f, 0f)
         lensShader.setFloatUniform("cornerRadii", radius, radius, radius, radius)
-        lensShader.setFloatUniform("refractionHeight", (10f * dp * p).coerceAtLeast(0.01f))
-        lensShader.setFloatUniform("refractionAmount", -14f * dp * p)
+        lensShader.setFloatUniform("refractionHeight", (16f * dp * p).coerceAtLeast(0.01f))
+        lensShader.setFloatUniform("refractionAmount", -24f * dp * p)
         lensShader.setFloatUniform("depthEffect", 0f)
-        lensShader.setFloatUniform("chromaticAberration", 1f)
+        lensShader.setFloatUniform("chromaticAberration", 0.5f)
         lens.setPosition(0, 0, w, h)
         lens.setRenderEffect(RenderEffect.createRuntimeShaderEffect(lensShader, "content"))
         lens.setOutline(Outline().apply { setRoundRect(0, 0, w, h, radius) })
