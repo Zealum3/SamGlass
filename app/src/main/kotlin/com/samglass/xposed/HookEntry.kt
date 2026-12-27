@@ -101,9 +101,11 @@ class HookEntry : IXposedHookLoadPackage {
             val padding = Rect(host.paddingLeft, host.paddingTop, host.paddingRight, host.paddingBottom)
             host.background = GlassBackgroundDrawable(host, root)
             host.setPadding(padding.left, padding.top, padding.right, padding.bottom)
-            if (host !== view) view.background = null
-            SamsungBlur.remove(view)
-            SamsungBlur.remove(host)
+            if (host !== view) {
+                SamsungBlur.release(view)
+                view.background = null
+            }
+            SamsungBlur.protect(host)
             log("reskinned a '${view.tag}' segment (${view.width}x${view.height})")
         }
     }

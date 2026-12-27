@@ -174,7 +174,7 @@ internal object SearchGlass {
         val right = view.paddingRight
         val bottom = view.paddingBottom
         view.background = GlassBackgroundDrawable(view, view)
-        SamsungBlur.remove(view)
+        SamsungBlur.protect(view)
         view.backgroundTintList = null
         view.setPadding(left, top, right, bottom)
     }

@@ -60,6 +60,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
     private val rimShader = RuntimeShader(DefaultHighlightShaderString)
     private val glowShader = RuntimeShader(GLOW_SHADER)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val plain = Paint()
     private val shape = Path()
     private val inverse = Path()
     private val tint = Paint().apply {
@@ -548,6 +549,10 @@ internal class Droplet(root: ViewGroup) : Drawable() {
     private fun hideSelection(root: ViewGroup) {
         forEachView(root) { view ->
             if (idName(view).contains("indicator") && view.alpha != 0f) view.alpha = 0f
+            if (isPill(view, root) && view.alpha != 0f) {
+                view.alpha = 0f
+                XposedBridge.log("[SamGlass] hid the app's pill: ${view.javaClass.name}")
+            }
             val background = view.background
             if (view.isClickable && view !== root && background != null &&
                 background !is GlassBackgroundDrawable && silenced[background] == null
@@ -560,6 +565,17 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         }
     }
 
+    /** An empty box about the size of a tab: the selection the app slides around itself. */
+    private fun isPill(view: View, root: View): Boolean {
+        if (view === root || view.isClickable || view.background is GlassBackgroundDrawable) {
+            return false
+        }
+        if (view.background == null || Layers.hasContent(view)) return false
+        val tab = segment.width() / items.size.coerceAtLeast(1)
+        return view.width >= tab * 0.5f && view.width <= tab * 1.4f &&
+            view.height >= segment.height() * 0.45f && view.height <= segment.height()
+    }
+
     private fun recordScene() {
         val root = rootRef.get() ?: return
         if (root.width <= 0 || root.height <= 0) return
@@ -569,7 +585,9 @@ internal class Droplet(root: ViewGroup) : Drawable() {
             val surface = if (night) 0x66121212 else 0x66FAFAFA
             val p = drag.pressProgress.coerceIn(0f, 1f)
             Backdrop.of(root).drawScene(
-                canvas, root, surface, tint, 1f + 0.2f * p, blurNode, 8f * dp * (1f - p)
+                canvas, root, if (hopping) 0 else surface, if (hopping) plain else tint,
+                if (hopping) 1f else 1f + 0.2f * p, blurNode,
+                if (hopping) 0f else 8f * dp * (1f - p)
             )
         } finally {
             scene.endRecording()

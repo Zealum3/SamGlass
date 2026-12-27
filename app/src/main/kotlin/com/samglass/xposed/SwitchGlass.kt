@@ -51,7 +51,10 @@ internal object SwitchGlass {
             switch, "draw", Canvas::class.java,
             object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) = safely {
-                    knob(param)?.prepare()
+                    knob(param)?.let {
+                        it.prepare()
+                        it.cutOut(param.args[0] as Canvas)
+                    }
                 }
 
                 override fun afterHookedMethod(param: MethodHookParam) = safely {
@@ -105,6 +108,16 @@ internal object SwitchGlass {
         }
     }
 
+    private fun blend(a: Int, b: Int, t: Float): Int {
+        val f = t.coerceIn(0f, 1f)
+        fun mix(x: Int, y: Int) = (x + (y - x) * f).toInt()
+        return Color.rgb(
+            mix(Color.red(a), Color.red(b)),
+            mix(Color.green(a), Color.green(b)),
+            mix(Color.blue(a), Color.blue(b))
+        )
+    }
+
     private class Knob(view: CompoundButton) {
         // The map value must not keep its key alive.
         private val ref = java.lang.ref.WeakReference(view)
@@ -131,6 +144,8 @@ internal object SwitchGlass {
         private val rim = RuntimeShader(DefaultHighlightShaderString)
         private val shape = Path()
         private val inner = Path()
+        private val hole = Path()
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
 
         fun isAt(x: Float, y: Float): Boolean {
             val view = ref.get() ?: return false
@@ -192,6 +207,16 @@ internal object SwitchGlass {
             drag.release()
         }
 
+        private var cut = 0
+
+        /** While lifted, the switch is not drawn under the drop: the drop stays see-through. */
+        fun cutOut(canvas: Canvas) {
+            cut = 0
+            if (!lifted || !canvas.isHardwareAccelerated || hole.isEmpty) return
+            cut = canvas.save()
+            canvas.clipOutPath(hole)
+        }
+
         /** Runs before the switch draws: follow its state and hide the solid knob. */
         fun prepare() {
             val view = ref.get() ?: return
@@ -230,6 +255,8 @@ internal object SwitchGlass {
 
         fun draw(canvas: Canvas) {
             val view = ref.get() ?: return
+            if (cut != 0) canvas.restoreToCount(cut)
+            cut = 0
             if (!lifted || !canvas.isHardwareAccelerated) return
             val track = XposedHelpers.getObjectField(view, "mTrackDrawable") as? Drawable ?: return
             val thumb = XposedHelpers.getObjectField(view, "mThumbDrawable") as? Drawable ?: return
@@ -265,21 +292,25 @@ internal object SwitchGlass {
             lens.setClipToOutline(true)
             val content = lens.beginRecording()
             content.translate(-left.toFloat(), -top.toFloat())
-            // The card behind the switch, so the rim has something to bend everywhere.
+            // Only the track, colored by where the drop is. Nothing else is painted, so
+            // the row shows through the glass and it never turns into a dark disc.
             val night = view.resources.configuration.uiMode and 0x30 == 0x20
-            content.drawColor(if (night) 0xFF17171A.toInt() else 0xFFFFFFFF.toInt())
-            // The track seen through the drop, a little smaller like in the original.
-            content.scale(1f, 0.85f, area.exactCenterX(), area.exactCenterY())
-            track.draw(content)
+            val off = if (night) 0xFF5A5A5F.toInt() else 0xFFCACACF.toInt()
+            val on = if (night) 0xFF3D82F7.toInt() else 0xFF387AFF.toInt()
+            fill.color = blend(off, on, drag.value)
+            val round = area.height() / 2f
+            content.drawRoundRect(
+                area.left.toFloat(), area.top + area.height() * 0.08f,
+                area.right.toFloat(), area.bottom - area.height() * 0.08f, round, round, fill
+            )
             lens.endRecording()
 
             val l = left.toFloat()
             val u = top.toFloat()
+            // The next frame leaves this spot free of the original switch.
+            hole.rewind()
+            hole.addRoundRect(l, u, l + w, u + h, radius, radius, Path.Direction.CW)
             paint.style = Paint.Style.FILL
-            paint.color = Color.argb(1, 0, 0, 0)
-            paint.setShadowLayer(4f * dp, 0f, 1f * dp, 0x33000000)
-            canvas.drawRoundRect(l, u, l + w, u + h, radius, radius, paint)
-            paint.clearShadowLayer()
             canvas.drawRenderNode(lens)
             // White at rest, clear glass when lifted.
             paint.color = Color.argb((255 * (1f - p)).toInt(), 255, 255, 255)
