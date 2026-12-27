@@ -50,6 +50,12 @@ class GlassBackgroundDrawable(host: View, floatingRoot: View) : Drawable() {
         canvas.drawRoundRect(rect, radius, radius, paint)
     }
 
+    /** Draws the already rendered glass again, for the droplet that refracts the dock. */
+    internal fun copyTo(canvas: Canvas): Boolean {
+        if (Build.VERSION.SDK_INT < 31 || bounds.isEmpty) return false
+        return (glass as Glass).copyTo(canvas)
+    }
+
     /** Maps decor coordinates to the drawable's bounds. */
     internal fun backdropMatrix(): Matrix? {
         if (Build.VERSION.SDK_INT < 31) return null
@@ -79,6 +85,19 @@ class GlassBackgroundDrawable(host: View, floatingRoot: View) : Drawable() {
         private val effectNode = RenderNode("SamGlassEffect")
         private val clipNode = RenderNode("SamGlassClip")
         private val lens = if (Build.VERSION.SDK_INT >= 33) Lens() else null
+
+        fun copyTo(canvas: Canvas): Boolean {
+            if (!clipNode.hasDisplayList()) return false
+            val save = canvas.save()
+            canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
+            canvas.drawRenderNode(clipNode)
+            canvas.restoreToCount(save)
+            val radius = minOf(bounds.width(), bounds.height()) / 2f
+            paint.style = Paint.Style.FILL
+            paint.color = if (night) SURFACE_COLOR_NIGHT else SURFACE_COLOR
+            canvas.drawRoundRect(RectF(bounds), radius, radius, paint)
+            return true
+        }
 
         fun draw(canvas: Canvas): Boolean {
             val matrix = backdropMatrix() ?: return false

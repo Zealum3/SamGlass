@@ -8,6 +8,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.widget.HorizontalScrollView
 import android.view.animation.PathInterpolator
 import androidx.annotation.RequiresApi
 import de.robv.android.xposed.XposedBridge
@@ -323,7 +324,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         touchX = event.x
         touchY = event.y
         // A scrolling tab strip scrolls; on a tap the droplet hops to the tapped tab.
-        if (scrollable && found.width >= root.width * 0.4f) {
+        if (isStrip(root)) {
             downRawX = event.rawX
             downRawY = event.rawY
             prepareHop(root, event.x, event.y)
@@ -430,6 +431,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         // Scrolling content passes under the capsule and is not part of it.
         val name = view.javaClass.name
         if (name.contains("RecyclerView") || name.contains("ScrollView")) return
+        if (view is HorizontalScrollView) return
         val area = boundsIn(root, view)
         // Icons and menu items are often a bit taller than the glass under them.
         val slack = 4f * dp
@@ -485,6 +487,16 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         stretchY = 1f
     }
 
+    /** True if the touched segment holds tabs that scroll sideways. */
+    private fun isStrip(root: ViewGroup): Boolean =
+        firstView(root.rootView) {
+            (it is HorizontalScrollView || it.canScrollHorizontally(1) ||
+                it.canScrollHorizontally(-1)) &&
+                // Only something as small as the segment, not the pages behind it.
+                it.height <= segment.height() * 1.7f && it.width <= segment.width() * 1.2f &&
+                RectF.intersects(boundsIn(root, it), segment)
+        } != null
+
     private fun scrolls(group: View?, root: View): Boolean {
         var view = group
         while (view != null) {
@@ -500,7 +512,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
     }
 
     private fun prepareHop(root: ViewGroup, x: Float, y: Float) {
-        val from = firstView(root) {
+        val from = firstView(root.rootView) {
             it !== root && it.isSelected && it.isClickable &&
                 boundsIn(root, it).let { b -> segment.contains(b.centerX(), b.centerY()) }
         } ?: return

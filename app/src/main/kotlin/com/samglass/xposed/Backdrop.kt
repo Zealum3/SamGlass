@@ -144,11 +144,29 @@ internal class Backdrop private constructor(root: View) {
         if (node.hasDisplayList()) behind.drawRenderNode(node)
         blurNode.endRecording()
         canvas.drawRenderNode(blurNode)
-        canvas.drawColor(surface)
+        // The dock itself, so the droplet shows it and bends its edges.
+        if (!drawDock(canvas, root)) canvas.drawColor(surface)
         // Accent colored icons and labels, magnified like the original tabs.
         canvas.saveLayer(null, tint)
         drawSharp(canvas, root, itemScale)
         canvas.restore()
+    }
+
+    private fun drawDock(canvas: Canvas, root: ViewGroup): Boolean {
+        val toRoot = Matrix()
+        val rootToGlobal = Matrix().also { root.transformMatrixToGlobal(it) }
+        if (!rootToGlobal.invert(toRoot)) return false
+        var drawn = false
+        for (segment in FloatingRoots.segments(root)) {
+            val glass = segment.background as? GlassBackgroundDrawable ?: continue
+            val matrix = Matrix().also { segment.transformMatrixToGlobal(it) }
+            matrix.postConcat(toRoot)
+            val save = canvas.save()
+            canvas.concat(matrix)
+            if (glass.copyTo(canvas)) drawn = true
+            canvas.restoreToCount(save)
+        }
+        return drawn
     }
 
     /**
