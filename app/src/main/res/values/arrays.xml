@@ -30,5 +30,8 @@
         <item>com.samsung.android.app.galaxyfinder</item>
         <item>com.android.settings.intelligence</item>
         <item>com.samsung.android.settings.intelligence</item>
+        <item>com.samsung.android.app.routines</item>
+        <item>com.sec.android.app.samsungapps</item>
+        <item>com.samsung.android.themestore</item>
     </string-array>
 </resources>

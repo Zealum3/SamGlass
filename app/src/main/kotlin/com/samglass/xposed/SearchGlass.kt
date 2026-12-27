@@ -66,6 +66,16 @@ internal object SearchGlass {
 
     private fun apply(view: View, decor: View) {
         if (view.visibility != View.VISIBLE) return
+        // Settings search: the grey pill is its own layer behind a transparent SearchView.
+        // Known by class name, so no guessing by shape is needed.
+        if (view.javaClass.name.endsWith(".VisualEffectView")) {
+            if (view.width > 0 && view.background !is GlassBackgroundDrawable) {
+                setGlass(view)
+                XposedBridge.log("[SamGlass] search glass on ${view.javaClass.name}")
+            }
+            clearPlate(view)
+            return
+        }
         if (isPill(view, decor)) {
             if (view.background !is GlassBackgroundDrawable) {
                 setGlass(view)
@@ -80,6 +90,15 @@ internal object SearchGlass {
         }
         if (view is ViewGroup) {
             for (i in 0 until view.childCount) apply(view.getChildAt(i), decor)
+        }
+    }
+
+    /** The SearchView above the pill must not paint its own plate over the glass. */
+    private fun clearPlate(pill: View) {
+        val parent = pill.parent as? ViewGroup ?: return
+        for (i in parent.indexOfChild(pill) + 1 until parent.childCount) {
+            val sibling = parent.getChildAt(i) as? ViewGroup ?: continue
+            clearInner(sibling, pill)
         }
     }
 

@@ -21,6 +21,11 @@ import kotlin.math.sin
 import kotlin.math.tanh
 
 private const val SETTLE_MS = 400L
+private const val GIVE_UP_MS = 1500L
+
+private class Moved(
+    val view: View, val x: Float, val y: Float, val pivotX: Float, val pivotY: Float
+)
 
 private const val GLOW_SHADER = """
 uniform float2 size;
@@ -95,6 +100,13 @@ internal class Droplet(root: ViewGroup) : Drawable() {
     private var dumped = false
     private var shown = false
     private var releasedAt = 0L
+    private var expected: View? = null
+    private var shiftX = 0f
+    private var shiftY = 0f
+    private var stretchX = 1f
+    private var stretchY = 1f
+    private var scrollable = false
+    private val moved = mutableListOf<Moved>()
     private var observer: ViewTreeObserver? = null
     private val silenced = WeakHashMap<Drawable, Boolean>()
     private val blurNode = RenderNode("SamGlassSceneBlur").apply { setClipToBounds(false) }
@@ -117,6 +129,8 @@ internal class Droplet(root: ViewGroup) : Drawable() {
                 if (running) finish()
                 remove()
                 items = emptyList()
+                expected = null
+                restore()
                 downTarget = null
                 observer?.takeIf { it.isAlive }?.removeOnPreDrawListener(preDraw)
                 observer = null
@@ -138,7 +152,8 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         items = if (group == null) emptyList() else (0 until group.childCount)
             .map { group.getChildAt(it) }
             .filter { it.isClickable && it.visibility == View.VISIBLE }
-        if (selected == null || items.size < 2) {
+        if (selected == null && tabs) return // happens while the app switches pages
+        if (selected == null || items.size < 2 || scrolls(group, root)) {
             if (tabs) remove()
             return
         }
@@ -157,11 +172,19 @@ internal class Droplet(root: ViewGroup) : Drawable() {
             drag.range = range(root)
             drag.snap(x)
             recordScene()
-        } else if (SystemClock.uptimeMillis() - releasedAt > SETTLE_MS) {
-            drag.range = range(root)
-            if (abs(drag.target - x) > 1f) {
-                running = true
-                drag.animateTo(x)
+        } else {
+            // The app may switch late: do not travel back to the old tab meanwhile.
+            val waited = SystemClock.uptimeMillis() - releasedAt
+            if (selected === expected) expected = null
+            if (expected == null && waited > SETTLE_MS || waited > GIVE_UP_MS) {
+                expected = null
+                drag.range = range(root)
+                val distance = abs(drag.target - x)
+                if (distance > 1f) {
+                    running = true
+                    // A bold label only nudges the tab: slide there without lifting again.
+                    if (distance > rest.width() / 2f) drag.animateTo(x) else drag.update(x)
+                }
             }
         }
     }
@@ -235,9 +258,11 @@ internal class Droplet(root: ViewGroup) : Drawable() {
                     // A tap beside the items changes nothing: go back to the selection.
                     val x = item?.let { centerOf(root, it) } ?: rest.centerX()
                     drag.update(x)
+                    expected = item
                     releasedAt = SystemClock.uptimeMillis()
                     // If the app did not switch after all, come back to what it selected.
                     root.postDelayed({ root.invalidate() }, SETTLE_MS + 50)
+                    root.postDelayed({ root.invalidate() }, GIVE_UP_MS + 50)
                 }
                 release()
             }
@@ -262,6 +287,8 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         lastRawX = event.rawX
         touchX = event.x
         touchY = event.y
+        // A scrolling tab strip only scrolls.
+        if (scrollable && found.width >= root.width * 0.5f) return
         downTarget = clickableAt(root, event.x, event.y)
         dragging = false
         pressed = true
@@ -278,6 +305,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
             drag.press()
             downTarget?.takeIf { it in items }?.let { drag.update(centerOf(root, it)) }
         } else {
+            collect(root, root)
             press.target = 1f
         }
         ticker.start()
@@ -302,7 +330,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
     private fun onFrame() {
         val root = rootRef.get() ?: return
         if (!running) return
-        if (tabs) transformBar(root) else transformButton(root)
+        if (tabs) transformBar(root) else transformButton()
         invalidateSelf()
         val done = !pressed && panel.settled && dx.settled && dy.settled && press.settled &&
             (!tabs || drag.pressProgress < 0.01f && abs(drag.scaleX - 1f) < 0.01f &&
@@ -319,22 +347,73 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         root.translationX = 4f * dp * sign(fraction) * easeOut.getInterpolation(abs(fraction))
     }
 
-    /** The stretch of LiquidButton. */
-    private fun transformButton(root: View) {
+    /** The stretch of LiquidButton, applied to the touched segment and what is on it. */
+    private fun transformButton() {
         val w = segment.width()
         val h = segment.height()
         if (w <= 0f || h <= 0f) return
-        root.pivotX = segment.centerX()
-        root.pivotY = segment.centerY()
         val scale = 1f + 4f * dp / h * press.value
         val max = minOf(w, h)
-        root.translationX = max * tanh(0.05f * dx.value / max)
-        root.translationY = max * tanh(0.05f * dy.value / max)
+        shiftX = max * tanh(0.05f * dx.value / max)
+        shiftY = max * tanh(0.05f * dy.value / max)
         val amount = 4f * dp / h
         val angle = atan2(dy.value, dx.value)
         val size = maxOf(w, h)
-        root.scaleX = scale + amount * abs(cos(angle) * dx.value / size) * (w / h).coerceAtMost(1f)
-        root.scaleY = scale + amount * abs(sin(angle) * dy.value / size) * (h / w).coerceAtMost(1f)
+        stretchX = scale + amount * abs(cos(angle) * dx.value / size) * (w / h).coerceAtMost(1f)
+        stretchY = scale + amount * abs(sin(angle) * dy.value / size) * (h / w).coerceAtMost(1f)
+        for (part in moved) {
+            part.view.scaleX = stretchX
+            part.view.scaleY = stretchY
+            part.view.translationX = part.x + shiftX
+            part.view.translationY = part.y + shiftY
+        }
+    }
+
+    /** The views lying on the segment: its glass, its buttons, but not its neighbours. */
+    private fun collect(view: View, root: ViewGroup) {
+        if (view.visibility != View.VISIBLE || view.width == 0) return
+        val area = RectF().also { rectOf(root, view, it) }
+        val slack = 4f * dp
+        val inside = area.left >= segment.left - slack && area.right <= segment.right + slack &&
+            area.top >= segment.top - slack && area.bottom <= segment.bottom + slack
+        if (inside) {
+            moved.add(Moved(view, view.translationX, view.translationY, view.pivotX, view.pivotY))
+            view.pivotX = segment.centerX() - area.left
+            view.pivotY = segment.centerY() - area.top
+        } else if (view is ViewGroup && RectF.intersects(area, segment)) {
+            view.clipChildren = false
+            for (i in 0 until view.childCount) collect(view.getChildAt(i), root)
+        }
+    }
+
+    private fun restore() {
+        for (part in moved) {
+            part.view.scaleX = 1f
+            part.view.scaleY = 1f
+            part.view.translationX = part.x
+            part.view.translationY = part.y
+            part.view.pivotX = part.pivotX
+            part.view.pivotY = part.pivotY
+        }
+        moved.clear()
+        shiftX = 0f
+        shiftY = 0f
+        stretchX = 1f
+        stretchY = 1f
+    }
+
+    private fun scrolls(group: View?, root: View): Boolean {
+        var view = group
+        while (view != null) {
+            if (view.canScrollHorizontally(1) || view.canScrollHorizontally(-1)) {
+                scrollable = true
+                return true
+            }
+            if (view === root) break
+            view = view.parent as? View
+        }
+        scrollable = false
+        return false
     }
 
     private fun finish() {
@@ -342,11 +421,13 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         pressed = false
         ticker.stop()
         val root = rootRef.get() ?: return
-        root.scaleX = 1f
-        root.scaleY = 1f
-        root.translationX = 0f
         // Tab bars keep their own vertical position (some slide away on scroll).
-        if (!tabs) root.translationY = 0f
+        if (tabs) {
+            root.scaleX = 1f
+            root.scaleY = 1f
+            root.translationX = 0f
+        }
+        restore()
         // The tab bar droplet stays as the selection, button effects go away.
         if (tabs) {
             invalidateSelf()
@@ -393,7 +474,11 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         if (tabs) {
             drawDroplet(canvas)
         } else {
+            val save = canvas.save()
+            canvas.translate(shiftX, shiftY)
+            canvas.scale(stretchX, stretchY, segment.centerX(), segment.centerY())
             drawGlow(canvas, press.value, touchX, touchY)
+            canvas.restoreToCount(save)
         }
     }
 
