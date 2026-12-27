@@ -28,10 +28,13 @@ internal object SearchGlass {
         "com.samsung.android.app.galaxyfinder",
         "com.android.settings.intelligence",
         "com.samsung.android.settings.intelligence",
-        "com.samsung.android.calendar"
+        "com.samsung.android.calendar",
+        "com.sec.android.app.samsungapps"
     )
     private val LABELS = listOf("поиск", "search", "искать", "добав", "add on")
     private val watched = WeakHashMap<View, Boolean>()
+
+    private const val STORE = "com.sec.android.app.samsungapps"
 
     fun hook() {
         XposedBridge.log("[SamGlass] pill glass loaded")
@@ -74,6 +77,20 @@ internal object SearchGlass {
                 XposedBridge.log("[SamGlass] search glass on ${view.javaClass.name}")
             }
             clearPlate(view)
+            return
+        }
+        // Galaxy Store's bottom bar is a plain BottomNavigationView outside any floating layout.
+        if (view.context.packageName == STORE &&
+            view.javaClass.name.endsWith(".BottomNavigationView")
+        ) {
+            if (view is ViewGroup && view.width > 0 && view.background != null) {
+                if (view.background !is GlassBackgroundDrawable) {
+                    setGlass(view)
+                    XposedBridge.log("[SamGlass] glass on the store's bottom bar")
+                }
+                clearInner(view, view)
+                if (Build.VERSION.SDK_INT >= 33) Droplets.register(view)
+            }
             return
         }
         if (isPill(view, decor)) {
