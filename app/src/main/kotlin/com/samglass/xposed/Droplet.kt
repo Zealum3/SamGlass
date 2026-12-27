@@ -490,8 +490,8 @@ internal class Droplet(root: ViewGroup) : Drawable() {
     /** True if the touched segment holds tabs that scroll sideways. */
     private fun isStrip(root: ViewGroup): Boolean =
         firstView(root.rootView) {
-            (it is HorizontalScrollView || it.canScrollHorizontally(1) ||
-                it.canScrollHorizontally(-1)) &&
+            // Tab bars are often scroll views too: only one that really scrolls counts.
+            (it.canScrollHorizontally(1) || it.canScrollHorizontally(-1)) &&
                 // Only something as small as the segment, not the pages behind it.
                 it.height <= segment.height() * 1.7f && it.width <= segment.width() * 1.2f &&
                 RectF.intersects(boundsIn(root, it), segment)
@@ -743,7 +743,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         // Grey like the selection at rest, clear glass when lifted.
         val grey = if (night) 255 else 0
         paint.style = Paint.Style.FILL
-        paint.color = Color.argb((26 * (1f - p)).toInt(), grey, grey, grey)
+        paint.color = Color.argb((40 * (1f - p)).toInt(), grey, grey, grey)
         canvas.drawPath(shape, paint)
         paint.color = Color.argb((8 * p).toInt(), 0, 0, 0)
         canvas.drawPath(shape, paint)
