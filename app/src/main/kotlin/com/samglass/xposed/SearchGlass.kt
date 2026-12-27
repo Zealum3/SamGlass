@@ -15,7 +15,7 @@ import java.util.WeakHashMap
 
 /**
  * Makes the pills at the bottom of some Samsung apps glass: search fields, the calendar's
- * "add" bar and the gallery's tab bar.
+ * "add" bar.
  * Class names differ between these apps, so the pill is recognised by what it looks like:
  * a wide, low view near the bottom, with its own background and a "search" label inside.
  */
@@ -27,13 +27,10 @@ internal object SearchGlass {
         "com.sec.android.app.launcher",
         "com.samsung.android.app.galaxyfinder",
         "com.android.settings.intelligence",
-        "com.samsung.android.calendar",
-        "com.sec.android.gallery3d"
+        "com.samsung.android.calendar"
     )
-    private val LABELS = listOf("поиск", "search", "искать", "добав", "add on", "снимки", "альбомы", "pictures", "albums")
+    private val LABELS = listOf("поиск", "search", "искать", "добав", "add on")
     private val watched = WeakHashMap<View, Boolean>()
-
-    private const val GALLERY = "com.sec.android.gallery3d"
 
     fun hook() {
         XposedBridge.log("[SamGlass] pill glass loaded")
@@ -92,11 +89,6 @@ internal object SearchGlass {
         val dp = view.resources.displayMetrics.density
         if (view.height < 36 * dp || view.height > 76 * dp) return false
         if (view.width > decor.width * 0.96f) return false
-        // The gallery also has small button groups at the top, without any text.
-        if (view.context.packageName == GALLERY) {
-            if (view.width < view.height * 2) return false
-            return buttons(view) >= 2 || buttonsAbove(view) >= 2
-        }
         if (view.width < decor.width * 0.5f) return false
         val location = IntArray(2).also { view.getLocationInWindow(it) }
         // With the keyboard open the field sits around the middle of the screen.
@@ -107,21 +99,6 @@ internal object SearchGlass {
         if (parent.height > view.height * 1.5f) return false
         return (parent.indexOfChild(view) + 1 until parent.childCount)
             .any { hasLabel(parent.getChildAt(it)) }
-    }
-
-    private fun buttons(view: View): Int {
-        if (view.visibility != View.VISIBLE) return 0
-        if (view.isClickable && (view !is ViewGroup || view.width < view.height * 2)) return 1
-        if (view !is ViewGroup) return 0
-        return (0 until view.childCount).sumOf { buttons(view.getChildAt(it)) }
-    }
-
-    /** Buttons drawn by later siblings, when the background is a separate view. */
-    private fun buttonsAbove(view: View): Int {
-        val parent = view.parent as? ViewGroup ?: return 0
-        if (parent.height > view.height * 1.5f || parent.width > view.width * 1.3f) return 0
-        return (parent.indexOfChild(view) + 1 until parent.childCount)
-            .sumOf { buttons(parent.getChildAt(it)) }
     }
 
     private fun dump(view: View, depth: Int) {
