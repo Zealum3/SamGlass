@@ -33,7 +33,10 @@ internal object SearchGlass {
     private val LABELS = listOf("поиск", "search", "искать", "добав", "add on", "снимки", "альбомы", "pictures", "albums")
     private val watched = WeakHashMap<View, Boolean>()
 
+    private const val GALLERY = "com.sec.android.gallery3d"
+
     fun hook() {
+        XposedBridge.log("[SamGlass] pill glass loaded")
         if (Build.VERSION.SDK_INT >= 33) Droplets.hook()
         XposedHelpers.findAndHookMethod(
             Activity::class.java,
@@ -50,6 +53,8 @@ internal object SearchGlass {
     /** The field may be created or restyled later, so every layout is checked. */
     private fun watch(decor: View) {
         if (watched.put(decor, true) != null) return
+        // Two seconds later the screen is filled: log it to see what the pills are made of.
+        decor.postDelayed({ dump(decor, 0) }, 2000)
         decor.viewTreeObserver.addOnGlobalLayoutListener(
             ViewTreeObserver.OnGlobalLayoutListener {
                 try {
@@ -86,7 +91,13 @@ internal object SearchGlass {
         if (background is RippleDrawable && background.numberOfLayers == 0) return false
         val dp = view.resources.displayMetrics.density
         if (view.height < 36 * dp || view.height > 76 * dp) return false
-        if (view.width < decor.width * 0.5f || view.width > decor.width * 0.96f) return false
+        if (view.width > decor.width * 0.96f) return false
+        // The gallery also has small button groups at the top, without any text.
+        if (view.context.packageName == GALLERY) {
+            if (view.width < view.height * 2) return false
+            return buttons(view) >= 2 || buttonsAbove(view) >= 2
+        }
+        if (view.width < decor.width * 0.5f) return false
         val location = IntArray(2).also { view.getLocationInWindow(it) }
         // With the keyboard open the field sits around the middle of the screen.
         if (location[1] + view.height / 2 < decor.height * 0.4f) return false
@@ -96,6 +107,37 @@ internal object SearchGlass {
         if (parent.height > view.height * 1.5f) return false
         return (parent.indexOfChild(view) + 1 until parent.childCount)
             .any { hasLabel(parent.getChildAt(it)) }
+    }
+
+    private fun buttons(view: View): Int {
+        if (view.visibility != View.VISIBLE) return 0
+        if (view.isClickable && (view !is ViewGroup || view.width < view.height * 2)) return 1
+        if (view !is ViewGroup) return 0
+        return (0 until view.childCount).sumOf { buttons(view.getChildAt(it)) }
+    }
+
+    /** Buttons drawn by later siblings, when the background is a separate view. */
+    private fun buttonsAbove(view: View): Int {
+        val parent = view.parent as? ViewGroup ?: return 0
+        if (parent.height > view.height * 1.5f || parent.width > view.width * 1.3f) return 0
+        return (parent.indexOfChild(view) + 1 until parent.childCount)
+            .sumOf { buttons(parent.getChildAt(it)) }
+    }
+
+    private fun dump(view: View, depth: Int) {
+        if (view.visibility != View.VISIBLE) return
+        val at = IntArray(2).also { view.getLocationInWindow(it) }
+        val id = if (view.id == View.NO_ID) "" else
+            runCatching { view.resources.getResourceEntryName(view.id) }.getOrDefault("")
+        XposedBridge.log(
+            "[SamGlass] ${"  ".repeat(depth)}${view.javaClass.name} id=$id " +
+                "${at[0]},${at[1]} ${view.width}x${view.height} " +
+                "bg=${view.background?.javaClass?.simpleName} click=${view.isClickable}"
+        )
+        // Lists are skipped: their rows would flood the log.
+        if (view is ViewGroup && !view.javaClass.name.contains("RecyclerView")) {
+            for (i in 0 until view.childCount) dump(view.getChildAt(i), depth + 1)
+        }
     }
 
     private fun hasLabel(view: View): Boolean {
