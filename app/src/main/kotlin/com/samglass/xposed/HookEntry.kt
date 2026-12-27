@@ -4,6 +4,7 @@ import android.graphics.Rect
 import android.os.Build
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.annotation.RequiresApi
 import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.XC_MethodHook
@@ -18,8 +19,8 @@ private const val TAG = "SamGlass"
 // out to be something else in the library, not an actual View.setTag value).
 private val PROJECTION_TAGS = setOf("start_first", "end_first", "start_second", "end_second")
 
-private const val FLOATING_GROUP_LAYOUT_CLASS =
-    "com.google.android.material.oneui.floatingactioncontainer.FloatingGroupLayout"
+private const val FLOATING_PACKAGE =
+    "com.google.android.material.oneui.floatingactioncontainer"
 
 class HookEntry : IXposedHookLoadPackage {
 
@@ -31,11 +32,8 @@ class HookEntry : IXposedHookLoadPackage {
             SearchGlass.hook()
         }
 
-        val floatingGroupLayoutClass = try {
-            XposedHelpers.findClass(FLOATING_GROUP_LAYOUT_CLASS, lpparam.classLoader)
-        } catch (t: Throwable) {
-            return
-        }
+        val floatingGroupLayoutClass = findFloatingLayout(lpparam.classLoader) ?: return
+        log("floating layout in ${lpparam.packageName}: ${floatingGroupLayoutClass.name}")
 
         log("sesl9-material found in ${lpparam.packageName}, hooking onLayout")
 
@@ -62,6 +60,29 @@ class HookEntry : IXposedHookLoadPackage {
                 }
             }
         )
+    }
+
+    /**
+     * Apps built with R8 rename FloatingGroupLayout (the gallery calls it "lw0"). The layouts
+     * used from XML keep their names, so the base class is found through them.
+     */
+    private fun findFloatingLayout(loader: ClassLoader?): Class<*>? {
+        fun find(name: String): Class<*>? =
+            try {
+                XposedHelpers.findClass("$FLOATING_PACKAGE.$name", loader)
+            } catch (t: Throwable) {
+                null
+            }
+        find("FloatingGroupLayout")?.let { return it }
+        for (name in listOf("FloatingBottomLayout", "FloatingTopLayout")) {
+            var layout = find(name) ?: continue
+            while (true) {
+                val parent = layout.superclass ?: break
+                if (parent == FrameLayout::class.java) return layout
+                layout = parent
+            }
+        }
+        return null
     }
 
     private fun reskinProjectionViews(root: ViewGroup) {
