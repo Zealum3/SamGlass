@@ -27,6 +27,7 @@ internal object SearchGlass {
         "com.sec.android.app.launcher",
         "com.samsung.android.app.galaxyfinder",
         "com.android.settings.intelligence",
+        "com.samsung.android.settings.intelligence",
         "com.samsung.android.calendar"
     )
     private val LABELS = listOf("поиск", "search", "искать", "добав", "add on")

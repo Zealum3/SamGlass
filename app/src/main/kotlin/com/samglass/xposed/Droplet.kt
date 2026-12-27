@@ -2,6 +2,7 @@ package com.samglass.xposed
 
 import android.graphics.*
 import android.graphics.drawable.Drawable
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -18,6 +19,8 @@ import kotlin.math.cos
 import kotlin.math.sign
 import kotlin.math.sin
 import kotlin.math.tanh
+
+private const val SETTLE_MS = 400L
 
 private const val GLOW_SHADER = """
 uniform float2 size;
@@ -91,7 +94,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
     private var running = false
     private var dumped = false
     private var shown = false
-    private var lastSelected: View? = null
+    private var releasedAt = 0L
     private var observer: ViewTreeObserver? = null
     private val silenced = WeakHashMap<Drawable, Boolean>()
     private val blurNode = RenderNode("SamGlassSceneBlur").apply { setClipToBounds(false) }
@@ -148,21 +151,19 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         hideSelection(root)
         setBounds(0, 0, root.width, root.height)
         val x = centerOf(root, selected)
-        val old = RectF(rest)
         restAt(x)
         if (!shown) {
             show(root)
             drag.range = range(root)
             drag.snap(x)
             recordScene()
-        } else if (selected !== lastSelected || old.width() != rest.width()) {
+        } else if (SystemClock.uptimeMillis() - releasedAt > SETTLE_MS) {
             drag.range = range(root)
             if (abs(drag.target - x) > 1f) {
                 running = true
                 drag.animateTo(x)
             }
         }
-        lastSelected = selected
     }
 
     /** Like the original: a tab wide and 4dp inside the bar. */
@@ -199,7 +200,6 @@ internal class Droplet(root: ViewGroup) : Drawable() {
     private fun remove() {
         tabs = false
         shown = false
-        lastSelected = null
         rootRef.get()?.overlay?.remove(this)
     }
 
@@ -228,16 +228,16 @@ internal class Droplet(root: ViewGroup) : Drawable() {
             }
             MotionEvent.ACTION_UP -> if (pressed) {
                 if (tabs) {
-                    val item = if (dragging) nearest(drag.target) else downTarget
+                    val item = if (dragging) nearest(drag.target)
+                    else downTarget?.takeIf { it in items }
                     // The item that was pressed clicks by itself if the finger is still on it.
                     if (dragging && item !== downTarget) item?.performClick()
-                    if (item != null && item in items) {
-                        // Do not jump back while the app is still switching.
-                        lastSelected = item
-                        val x = centerOf(root, item)
-                        restAt(x)
-                        drag.update(x)
-                    }
+                    // A tap beside the items changes nothing: go back to the selection.
+                    val x = item?.let { centerOf(root, it) } ?: rest.centerX()
+                    drag.update(x)
+                    releasedAt = SystemClock.uptimeMillis()
+                    // If the app did not switch after all, come back to what it selected.
+                    root.postDelayed({ root.invalidate() }, SETTLE_MS + 50)
                 }
                 release()
             }
@@ -276,9 +276,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
             root.pivotX = segment.centerX()
             root.pivotY = segment.centerY()
             drag.press()
-            drag.update(
-                downTarget?.takeIf { it in items }?.let { centerOf(root, it) } ?: event.x
-            )
+            downTarget?.takeIf { it in items }?.let { drag.update(centerOf(root, it)) }
         } else {
             press.target = 1f
         }

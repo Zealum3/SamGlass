@@ -29,5 +29,6 @@
         <item>com.sec.android.app.launcher</item>
         <item>com.samsung.android.app.galaxyfinder</item>
         <item>com.android.settings.intelligence</item>
+        <item>com.samsung.android.settings.intelligence</item>
     </string-array>
 </resources>
