@@ -120,7 +120,13 @@ internal class Droplet(root: ViewGroup) : Drawable() {
     private val preDraw = ViewTreeObserver.OnPreDrawListener {
         val root = rootRef.get()
         if (root != null) {
-            if (!pressed && !hopping) refresh(root)
+            if (!pressed && !hopping) {
+                // Sizes are final only now, after Samsung has placed its segments.
+                FloatingRoots.glassOwnPill(root)
+                FloatingRoots.removeSecondPills(root)
+                report(root)
+                refresh(root)
+            }
             if (tabs) recordScene()
         }
         true
@@ -153,6 +159,23 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         val root = rootRef.get() ?: return
         if (observer?.isAlive == true && observer === root.viewTreeObserver) return
         observer = root.viewTreeObserver.also { it.addOnPreDrawListener(preDraw) }
+    }
+
+    private var reportAt = 0L
+
+    /** Logs the bar once, two seconds after it appeared. */
+    private fun report(root: ViewGroup) {
+        val now = SystemClock.uptimeMillis()
+        if (reportAt == 0L) {
+            reportAt = now + 2000
+            root.postDelayed({ root.invalidate() }, 2100)
+        }
+        if (dumped || now < reportAt || root.width == 0) return
+        XposedBridge.log(
+            "[SamGlass] bar ${root.javaClass.simpleName} segments=" +
+                FloatingRoots.segments(root).joinToString { "${it.width}x${it.height}" }
+        )
+        dump(root)
     }
 
     /** Finds the selected tab and keeps the resting droplet on it. */

@@ -30,7 +30,7 @@ class HookEntry : IXposedHookLoadPackage {
 
     override fun handleLoadPackage(lpparam: LoadPackageParam) {
         // Shows in the LSPosed log whether the module runs in an app at all.
-        log("v0.18 loaded in ${lpparam.packageName}")
+        log("v0.19 loaded in ${lpparam.packageName}")
         if (Build.VERSION.SDK_INT >= 33 && lpparam.packageName in SWITCH_PACKAGES) {
             SwitchGlass.hook(lpparam.classLoader)
         }
