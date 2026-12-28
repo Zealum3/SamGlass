@@ -108,6 +108,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
     private val unhide = mutableListOf<() -> Unit>()
     private var expected: View? = null
     private var downItem: View? = null
+    private var bare = false
     private var shiftX = 0f
     private var shiftY = 0f
     private var stretchX = 1f
@@ -121,6 +122,10 @@ internal class Droplet(root: ViewGroup) : Drawable() {
     private val preDraw = ViewTreeObserver.OnPreDrawListener {
         val root = rootRef.get()
         if (root != null) {
+            if (tabs) {
+                root.clipChildren = false
+                unclip(root)
+            }
             if (!pressed && !hopping) {
                 // Sizes are final only now, after Samsung has placed its segments.
                 FloatingRoots.glassOwnPill(root)
@@ -248,7 +253,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         shown = true
         // Let the capsule and the droplet grow past their parents.
         root.clipChildren = false
-        (root.parent as? ViewGroup)?.clipChildren = false
+        unclip(root)
         setBounds(0, 0, root.width, root.height)
         root.overlay.add(this)
         root.invalidate()
@@ -319,9 +324,17 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         }
     }
 
+    /** A small icon button at the top of the screen that has no glass behind it. */
+    private fun bareButton(root: ViewGroup, x: Float, y: Float): View? {
+        val button = clickableAt(root, x, y) ?: return null
+        val small = button.width <= 80f * dp && button.height <= 80f * dp
+        return button.takeIf { small && inUpperHalf(it) }
+    }
+
     private fun down(root: ViewGroup, event: MotionEvent) {
-        val found = find(root, event.x, event.y) { it.background is GlassBackgroundDrawable }
-            ?: return
+        val glass = find(root, event.x, event.y) { it.background is GlassBackgroundDrawable }
+        val found = glass ?: bareButton(root, event.x, event.y) ?: return
+        bare = glass == null
         if (running) finish()
         dump(root)
         refresh(root)
@@ -361,7 +374,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
             // The buttons may live outside the glass container, so look around it too.
             // One segment: move the whole container, so its layers cannot come apart.
             // Several (back arrow and menu): move only what lies on the touched one.
-            if (separateSegments(root) < 2) {
+            if (!bare && separateSegments(root) < 2) {
                 moveWhole(root)
             } else {
                 collect(root.rootView, root)
@@ -681,6 +694,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
             drawRing(canvas)
         } else if (tabs) {
             drawDroplet(canvas)
+            drawGlow(canvas, drag.pressProgress, touchX, touchY)
         } else {
             val save = canvas.save()
             if (moved.none { it.view === rootRef.get() }) {

@@ -56,7 +56,7 @@ internal object FloatingRoots {
                 view.width >= view.height * 1.6f && view.width < root.rootView.width * 0.96f &&
                 // A bar without any glass may paint its pill as an empty layer of its own.
                 // Next to existing glass only a pill with icons counts.
-                (glass.isEmpty() || Layers.hasContent(view)) &&
+                fitsScreenPlace(view, glass.isEmpty()) &&
                 glass.none { Rect.intersects(it, area(view)) }
             ) {
                 give(view, root)
@@ -65,6 +65,14 @@ internal object FloatingRoots {
             if (view is ViewGroup) for (i in 0 until view.childCount) walk(view.getChildAt(i))
         }
         walk(root)
+    }
+
+    /** Bars at the bottom may be wide or empty; at the top only small button groups count. */
+    private fun fitsScreenPlace(view: View, noGlass: Boolean): Boolean {
+        val screen = view.rootView
+        val bottom = area(view).centerY() > screen.height / 2
+        return if (bottom) noGlass || Layers.hasContent(view)
+        else Layers.hasContent(view) && view.width < screen.width * 0.6f
     }
 
     private fun area(view: View): Rect {
