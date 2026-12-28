@@ -1,6 +1,11 @@
 package com.samglass.xposed
 
 import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Outline
+import android.graphics.RectF
+import android.graphics.RuntimeShader
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RenderEffect
@@ -25,6 +30,9 @@ import java.util.WeakHashMap
 internal class Backdrop private constructor(root: View) {
     private val rootRef = WeakReference(root)
     private val node = RenderNode("SamGlassBackdrop")
+    private val barNode = RenderNode("SamGlassBar")
+    private val barClip = RenderNode("SamGlassBarClip")
+    private var barLens: RuntimeShader? = null
     private val segments = WeakHashMap<GlassBackgroundDrawable, Matrix>()
     private var observer: ViewTreeObserver? = null
     private var failed = false
@@ -121,10 +129,16 @@ internal class Backdrop private constructor(root: View) {
         canvas.restoreToCount(save)
     }
 
-    /** The backdrop plus the capsule's own content, in root coordinates. Used by the droplet. */
+    /**
+     * What the droplet looks at, as in KernelSU's FloatingBottomBar: the sharp page, over it
+     * a 56dp copy of the bar (vibrancy, 4dp blur, 24dp lens, container color) and on top the
+     * accent colored icons. The bar copy is lower than the droplet, so its edges bend in it.
+     * Coordinates are those of the capsule.
+     */
+    @RequiresApi(33)
     fun drawScene(
-        canvas: Canvas, root: ViewGroup, surface: Int, tint: Paint, itemScale: Float,
-        blurNode: RenderNode, blur: Float
+        canvas: Canvas, root: ViewGroup, segment: RectF, surface: Int, tint: Paint,
+        itemScale: Float
     ) {
         val decor = root.rootView
         val toRoot = Matrix()
@@ -132,41 +146,66 @@ internal class Backdrop private constructor(root: View) {
         if (!toGlobal.invert(toRoot)) return
         val matrix = Matrix().also { decor.transformMatrixToGlobal(it) }
         matrix.postConcat(toRoot)
-        // At rest the selection is frosted, a lifted droplet is perfectly clear.
-        // Only what is behind the capsule is blurred, never its icons.
-        blurNode.setPosition(0, 0, root.width, root.height)
-        blurNode.setRenderEffect(
-            if (blur < 0.5f) null
-            else RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP)
-        )
-        val behind = blurNode.beginRecording()
-        behind.concat(matrix)
-        if (node.hasDisplayList()) behind.drawRenderNode(node)
-        blurNode.endRecording()
-        canvas.drawRenderNode(blurNode)
-        // The dock itself, so the droplet shows it and bends its edges.
-        if (!drawDock(canvas, root)) canvas.drawColor(surface)
-        // Accent colored icons and labels, magnified like the original tabs.
+
+        val save = canvas.save()
+        canvas.concat(matrix)
+        if (node.hasDisplayList()) canvas.drawRenderNode(node)
+        canvas.restoreToCount(save)
+
+        drawBar(canvas, root.resources.displayMetrics.density, segment, matrix, surface)
+
         canvas.saveLayer(null, tint)
         drawSharp(canvas, root, itemScale)
         canvas.restore()
     }
 
-    private fun drawDock(canvas: Canvas, root: ViewGroup): Boolean {
-        val toRoot = Matrix()
-        val rootToGlobal = Matrix().also { root.transformMatrixToGlobal(it) }
-        if (!rootToGlobal.invert(toRoot)) return false
-        var drawn = false
-        for (segment in FloatingRoots.segments(root)) {
-            val glass = segment.background as? GlassBackgroundDrawable ?: continue
-            val matrix = Matrix().also { segment.transformMatrixToGlobal(it) }
-            matrix.postConcat(toRoot)
-            val save = canvas.save()
-            canvas.concat(matrix)
-            if (glass.copyTo(canvas)) drawn = true
-            canvas.restoreToCount(save)
-        }
-        return drawn
+    @RequiresApi(33)
+    private fun drawBar(
+        canvas: Canvas, dp: Float, segment: RectF, matrix: Matrix, surface: Int
+    ) {
+        val w = segment.width().toInt()
+        val h = (segment.height() - 8f * dp).toInt()
+        if (w <= 0 || h <= 0) return
+        val top = segment.top + 4f * dp
+        val pad = (24f * dp).toInt()
+        val radius = h / 2f
+        val shader = barLens ?: RuntimeShader(RoundedRectRefractionShaderString).also { barLens = it }
+        shader.setFloatUniform("size", w.toFloat(), h.toFloat())
+        shader.setFloatUniform("offset", -pad.toFloat(), -pad.toFloat())
+        shader.setFloatUniform("cornerRadii", radius, radius, radius, radius)
+        shader.setFloatUniform("refractionHeight", 24f * dp)
+        shader.setFloatUniform("refractionAmount", -24f * dp)
+        shader.setFloatUniform("depthEffect", 0f)
+
+        val vibrancy = RenderEffect.createColorFilterEffect(
+            ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(1.5f) })
+        )
+        val blurred =
+            RenderEffect.createBlurEffect(4f * dp, 4f * dp, vibrancy, Shader.TileMode.CLAMP)
+        barNode.setPosition(-pad, -pad, w + pad, h + pad)
+        barNode.setRenderEffect(
+            RenderEffect.createChainEffect(
+                RenderEffect.createRuntimeShaderEffect(shader, "content"), blurred
+            )
+        )
+        val behind = barNode.beginRecording()
+        behind.translate(pad - segment.left, pad - top)
+        behind.concat(matrix)
+        if (node.hasDisplayList()) behind.drawRenderNode(node)
+        barNode.endRecording()
+
+        barClip.setPosition(0, 0, w, h)
+        barClip.setOutline(Outline().apply { setRoundRect(0, 0, w, h, radius) })
+        barClip.setClipToOutline(true)
+        val clipped = barClip.beginRecording()
+        clipped.drawRenderNode(barNode)
+        clipped.drawColor(surface)
+        barClip.endRecording()
+
+        val save = canvas.save()
+        canvas.translate(segment.left, top)
+        canvas.drawRenderNode(barClip)
+        canvas.restoreToCount(save)
     }
 
     /**

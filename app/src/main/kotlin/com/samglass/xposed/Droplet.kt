@@ -57,11 +57,11 @@ internal class Droplet(root: ViewGroup) : Drawable() {
 
     private val scene = RenderNode("SamGlassScene").apply { setClipToBounds(false) }
     private val lens = RenderNode("SamGlassDroplet")
+    private val clip = RenderNode("SamGlassDropletClip")
     private val lensShader = RuntimeShader(RoundedRectRefractionWithDispersionShaderString)
     private val rimShader = RuntimeShader(DefaultHighlightShaderString)
     private val glowShader = RuntimeShader(GLOW_SHADER)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val plain = Paint()
     private val shape = Path()
     private val inverse = Path()
     private val tint = Paint().apply {
@@ -116,7 +116,6 @@ internal class Droplet(root: ViewGroup) : Drawable() {
     private val moved = mutableListOf<Moved>()
     private var observer: ViewTreeObserver? = null
     private val silenced = WeakHashMap<Drawable, Boolean>()
-    private val blurNode = RenderNode("SamGlassSceneBlur").apply { setClipToBounds(false) }
     private val hidden = mutableListOf<() -> Unit>()
 
     private val preDraw = ViewTreeObserver.OnPreDrawListener {
@@ -668,9 +667,8 @@ internal class Droplet(root: ViewGroup) : Drawable() {
             val surface = if (night) 0x66121212 else 0x66FAFAFA
             val p = drag.pressProgress.coerceIn(0f, 1f)
             Backdrop.of(root).drawScene(
-                canvas, root, if (hopping) 0 else surface, if (hopping) plain else tint,
-                if (hopping) 1f else 1f + 0.2f * p, blurNode,
-                if (hopping) 0f else 8f * dp * (1f - p)
+                canvas, root, segment, if (night) 0x66242424 else 0x66F7F7F7, tint,
+                1f + 0.2f * p
             )
         } finally {
             scene.endRecording()
@@ -742,59 +740,65 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         if (!scene.hasDisplayList()) return
         val p = drag.pressProgress.coerceIn(0f, 1f)
         val v = drag.velocity / 10f
-        // Lifted size measured on KernelSU: 1.28 tabs wide, 1.18 docks tall. At rest it is
-        // exactly the selection. The springs still give the bounce.
-        val liftX = (drag.scaleX - 1f) / (78f / 56f - 1f)
-        val liftY = (drag.scaleY - 1f) / (78f / 56f - 1f)
-        val baseW = rest.width() * (1f + 0.28f * liftX)
-        val baseH = rest.height() + (segment.height() * 1.18f - rest.height()) * liftY
-        val w = (baseW / (1f - (v * 0.75f).coerceIn(-0.2f, 0.2f))).toInt()
-        val h = (baseH * (1f - (v * 0.25f).coerceIn(-0.2f, 0.2f))).toInt()
-        if (w < 2 || h < 2) return
-        val left = (drag.value - w / 2f).toInt()
-        val top = (rest.centerY() - h / 2f).toInt()
+        // KernelSU: the lens works on the resting size, then the whole layer is scaled.
+        val sx = drag.scaleX / (1f - (v * 0.75f).coerceIn(-0.2f, 0.2f))
+        val sy = drag.scaleY * (1f - (v * 0.25f).coerceIn(-0.2f, 0.2f))
+        val bw = rest.width().toInt()
+        val bh = rest.height().toInt()
+        if (bw < 2 || bh < 2 || sx <= 0f || sy <= 0f) return
+        val cx = drag.value
+        val cy = rest.centerY()
+        val w = (bw * sx).toInt()
+        val h = (bh * sy).toInt()
+        val left = (cx - w / 2f).toInt()
+        val top = (cy - h / 2f).toInt()
         val radius = minOf(w, h) / 2f
+        val baseRadius = minOf(bw, bh) / 2f
         shape.rewind()
         shape.addRoundRect(0f, 0f, w.toFloat(), h.toFloat(), radius, radius, Path.Direction.CW)
 
-        val save = canvas.save()
-        canvas.translate(left.toFloat(), top.toFloat())
-
-        // Outer shadow, only outside of the droplet.
-        if (p > 0f) {
-            val outside = canvas.save()
-            canvas.clipOutPath(shape)
-            canvas.translate(0f, 4f * dp)
-            paint.style = Paint.Style.FILL
-            paint.color = Color.argb((26 * p).toInt(), 0, 0, 0)
-            paint.maskFilter = BlurMaskFilter(24f * dp, BlurMaskFilter.Blur.NORMAL)
-            canvas.drawPath(shape, paint)
-            paint.maskFilter = null
-            canvas.restoreToCount(outside)
-        }
-
-        // lens(10dp * p, 14dp * p, chromaticAberration = true), no blur.
-        lensShader.setFloatUniform("size", w.toFloat(), h.toFloat())
-        lensShader.setFloatUniform("offset", 0f, 0f)
-        lensShader.setFloatUniform("cornerRadii", radius, radius, radius, radius)
+        // lens(10dp * p, 14dp * p, depthEffect = true, chromaticAberration = 0.5)
+        val pad = kotlin.math.ceil(14f * dp * p).toInt()
+        lensShader.setFloatUniform("size", bw.toFloat(), bh.toFloat())
+        lensShader.setFloatUniform("offset", -pad.toFloat(), -pad.toFloat())
+        lensShader.setFloatUniform("cornerRadii", baseRadius, baseRadius, baseRadius, baseRadius)
         lensShader.setFloatUniform("refractionHeight", (10f * dp * p).coerceAtLeast(0.01f))
         lensShader.setFloatUniform("refractionAmount", -14f * dp * p)
-        lensShader.setFloatUniform("depthEffect", 0f)
-        lensShader.setFloatUniform("chromaticAberration", 0.3f)
-        lens.setPosition(0, 0, w, h)
+        lensShader.setFloatUniform("depthEffect", 1f)
+        lensShader.setFloatUniform("chromaticAberration", 0.5f)
+        lens.setPosition(-pad, -pad, bw + pad, bh + pad)
         lens.setRenderEffect(RenderEffect.createRuntimeShaderEffect(lensShader, "content"))
-        lens.setOutline(Outline().apply { setRoundRect(0, 0, w, h, radius) })
-        lens.setClipToOutline(true)
         val content = lens.beginRecording()
-        content.translate(-left.toFloat(), -top.toFloat())
+        // The page and the bar stay where they are on screen while the drop is scaled.
+        content.translate(pad + bw / 2f, pad + bh / 2f)
+        content.scale(1f / sx, 1f / sy)
+        content.translate(-cx, -cy)
         content.drawRenderNode(scene)
         lens.endRecording()
-        canvas.drawRenderNode(lens)
+
+        clip.setPosition(0, 0, bw, bh)
+        clip.setOutline(Outline().apply { setRoundRect(0, 0, bw, bh, baseRadius) })
+        clip.setClipToOutline(true)
+        clip.setPivotX(bw / 2f)
+        clip.setPivotY(bh / 2f)
+        clip.setScaleX(sx)
+        clip.setScaleY(sy)
+        val clipped = clip.beginRecording()
+        clipped.drawRenderNode(lens)
+        clip.endRecording()
+
+        val save = canvas.save()
+        canvas.translate(cx - bw / 2f, cy - bh / 2f)
+        canvas.drawRenderNode(clip)
+        canvas.restoreToCount(save)
+
+        val overlay = canvas.save()
+        canvas.translate(left.toFloat(), top.toFloat())
 
         // Grey like the selection at rest, clear glass when lifted.
         val grey = if (night) 255 else 0
         paint.style = Paint.Style.FILL
-        paint.color = Color.argb((40 * (1f - p)).toInt(), grey, grey, grey)
+        paint.color = Color.argb((26 * (1f - p)).toInt(), grey, grey, grey)
         canvas.drawPath(shape, paint)
         paint.color = Color.argb((8 * p).toInt(), 0, 0, 0)
         canvas.drawPath(shape, paint)
@@ -819,7 +823,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
             rimShader.setFloatUniform("falloff", 1f)
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = kotlin.math.ceil(0.5f * dp) * 2f
-            paint.color = Color.argb((128 * p).toInt(), 255, 255, 255)
+            paint.color = Color.argb((70 * p).toInt(), 255, 255, 255)
             paint.blendMode = BlendMode.PLUS
             paint.shader = rimShader
             paint.maskFilter = BlurMaskFilter(0.25f * dp, BlurMaskFilter.Blur.NORMAL)
@@ -829,7 +833,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
             paint.blendMode = BlendMode.SRC_OVER
             canvas.restoreToCount(inside)
         }
-        canvas.restoreToCount(save)
+        canvas.restoreToCount(overlay)
     }
 
     private fun rectOf(root: ViewGroup, view: View, out: RectF) {
