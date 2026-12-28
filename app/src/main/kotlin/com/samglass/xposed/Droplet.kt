@@ -107,6 +107,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
     private var hopTo: View? = null
     private val unhide = mutableListOf<() -> Unit>()
     private var expected: View? = null
+    private var downItem: View? = null
     private var shiftX = 0f
     private var shiftY = 0f
     private var stretchX = 1f
@@ -128,7 +129,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
                 report(root)
                 refresh(root)
             }
-            if (tabs) recordScene()
+            if (tabs && !hopping) recordScene()
         }
         true
     }
@@ -187,7 +188,9 @@ internal class Droplet(root: ViewGroup) : Drawable() {
             .map { group.getChildAt(it) }
             .filter { it.isClickable && it.visibility == View.VISIBLE }
         if (selected == null && tabs) return // happens while the app switches pages
-        if (selected == null || items.size < 2 || scrolls(group, root)) {
+        if (selected == null || items.size < 2 || scrolls(group, root) ||
+            !selected.isShown || inUpperHalf(selected)
+        ) {
             if (tabs) remove()
             return
         }
@@ -287,8 +290,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
             }
             MotionEvent.ACTION_UP -> if (pressed) {
                 if (tabs) {
-                    val item = if (dragging) nearest(drag.target)
-                    else downTarget?.takeIf { it in items }
+                    val item = if (dragging) nearest(drag.target) else downItem
                     // The item that was pressed clicks by itself if the finger is still on it.
                     if (dragging && item !== downTarget) item?.performClick()
                     // A tap beside the items changes nothing: go back to the selection.
@@ -303,7 +305,16 @@ internal class Droplet(root: ViewGroup) : Drawable() {
                 release()
             }
             MotionEvent.ACTION_CANCEL -> if (pressed) {
-                if (tabs) drag.update(rest.centerX())
+                // A tap the app takes over still ends on the tapped tab.
+                val item = downItem
+                if (tabs && !dragging && item != null) {
+                    drag.update(centerOf(root, item))
+                    expected = item
+                    releasedAt = SystemClock.uptimeMillis()
+                    root.postDelayed({ root.invalidate() }, GIVE_UP_MS + 50)
+                } else if (tabs) {
+                    drag.update(rest.centerX())
+                }
                 release()
             }
         }
@@ -324,7 +335,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         touchX = event.x
         touchY = event.y
         // A scrolling tab strip scrolls; on a tap the droplet hops to the tapped tab.
-        if (isStrip(root)) {
+        if (isStrip(root) || isTopTabs(root)) {
             downRawX = event.rawX
             downRawY = event.rawY
             prepareHop(root, event.x, event.y)
@@ -332,6 +343,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         }
         downTarget = items.firstOrNull { boundsIn(root, it).contains(event.x, event.y) }
             ?: clickableAt(root, event.x, event.y)
+        downItem = downTarget?.takeIf { it in items }
         dragging = false
         pressed = true
         running = true
@@ -497,6 +509,18 @@ internal class Droplet(root: ViewGroup) : Drawable() {
                 RectF.intersects(boundsIn(root, it), segment)
         } != null
 
+    private fun inUpperHalf(view: View): Boolean {
+        val at = IntArray(2).also { view.getLocationInWindow(it) }
+        return at[1] + view.height / 2 < view.rootView.height / 2
+    }
+
+    /** Tabs at the top of the screen: the app's own pill stays, a ring hops on tap. */
+    private fun isTopTabs(root: ViewGroup): Boolean =
+        firstView(root.rootView) {
+            it.isSelected && it.isClickable && it.isShown && inUpperHalf(it) &&
+                boundsIn(root, it).let { b -> segment.contains(b.centerX(), b.centerY()) }
+        } != null
+
     private fun scrolls(group: View?, root: View): Boolean {
         var view = group
         while (view != null) {
@@ -543,13 +567,6 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         tabs = true
         items = listOf(from, to)
         rest.set(end.left, segment.top + 4f * dp, end.right, segment.bottom - 4f * dp)
-        for (item in items) {
-            val background = item.background ?: continue
-            if (background is GlassBackgroundDrawable) continue
-            val alpha = background.alpha
-            background.mutate().alpha = 0
-            unhide.add { item.background?.alpha = alpha }
-        }
         show(root)
         drag.range = minOf(start.centerX(), end.centerX()) - root.width..
             maxOf(start.centerX(), end.centerX()) + root.width
@@ -557,7 +574,6 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         drag.press()
         drag.update(end.centerX())
         drag.release()
-        recordScene()
     }
 
     private fun followHop(root: ViewGroup) {
@@ -642,7 +658,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
             val p = drag.pressProgress.coerceIn(0f, 1f)
             Backdrop.of(root).drawScene(
                 canvas, root, if (hopping) 0 else surface, if (hopping) plain else tint,
-                if (hopping) 1f else 1f + 0.08f * p, blurNode,
+                if (hopping) 1f else 1f + 0.2f * p, blurNode,
                 if (hopping) 0f else 8f * dp * (1f - p)
             )
         } finally {
@@ -652,7 +668,9 @@ internal class Droplet(root: ViewGroup) : Drawable() {
 
     override fun draw(canvas: Canvas) {
         if (!canvas.isHardwareAccelerated) return
-        if (tabs) {
+        if (hopping) {
+            drawRing(canvas)
+        } else if (tabs) {
             drawDroplet(canvas)
         } else {
             val save = canvas.save()
@@ -663,6 +681,22 @@ internal class Droplet(root: ViewGroup) : Drawable() {
             drawGlow(canvas, press.value, touchX, touchY)
             canvas.restoreToCount(save)
         }
+    }
+
+    private fun drawRing(canvas: Canvas) {
+        val p = drag.pressProgress.coerceIn(0f, 1f)
+        val w = rest.width() * drag.scaleX
+        val h = rest.height() * drag.scaleY
+        val left = drag.value - w / 2f
+        val top = rest.centerY() - h / 2f
+        val radius = minOf(w, h) / 2f
+        paint.style = Paint.Style.FILL
+        paint.color = Color.argb((28 * p).toInt(), 255, 255, 255)
+        canvas.drawRoundRect(left, top, left + w, top + h, radius, radius, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 1.5f * dp
+        paint.color = Color.argb((170 * p).toInt(), 255, 255, 255)
+        canvas.drawRoundRect(left, top, left + w, top + h, radius, radius, paint)
     }
 
     /** InteractiveHighlight: a faint flash and a soft light at the finger. */
@@ -726,10 +760,10 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         lensShader.setFloatUniform("size", w.toFloat(), h.toFloat())
         lensShader.setFloatUniform("offset", 0f, 0f)
         lensShader.setFloatUniform("cornerRadii", radius, radius, radius, radius)
-        lensShader.setFloatUniform("refractionHeight", (16f * dp * p).coerceAtLeast(0.01f))
-        lensShader.setFloatUniform("refractionAmount", -24f * dp * p)
+        lensShader.setFloatUniform("refractionHeight", (10f * dp * p).coerceAtLeast(0.01f))
+        lensShader.setFloatUniform("refractionAmount", -14f * dp * p)
         lensShader.setFloatUniform("depthEffect", 0f)
-        lensShader.setFloatUniform("chromaticAberration", 0.5f)
+        lensShader.setFloatUniform("chromaticAberration", 1f)
         lens.setPosition(0, 0, w, h)
         lens.setRenderEffect(RenderEffect.createRuntimeShaderEffect(lensShader, "content"))
         lens.setOutline(Outline().apply { setRoundRect(0, 0, w, h, radius) })

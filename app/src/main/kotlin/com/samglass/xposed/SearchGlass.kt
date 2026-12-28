@@ -170,7 +170,12 @@ internal object SearchGlass {
         return view is ViewGroup && (0 until view.childCount).any { hasLabel(view.getChildAt(it)) }
     }
 
+    private val pills = WeakHashMap<View, Boolean>()
+
+    fun made(view: View): Boolean = pills.containsKey(view)
+
     private fun setGlass(view: View) {
+        pills[view] = true
         val left = view.paddingLeft
         val top = view.paddingTop
         val right = view.paddingRight

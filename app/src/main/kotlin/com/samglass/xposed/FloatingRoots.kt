@@ -73,21 +73,16 @@ internal object FloatingRoots {
         val glass = segments(root)
         if (glass.isEmpty()) return
         fun walk(view: View) {
-            if (view.visibility != View.VISIBLE) return
-            val background = view.background
-            if (background != null && background !is GlassBackgroundDrawable &&
-                glass.any { overlaps(view, it) }
-            ) {
-                val left = view.paddingLeft
-                val top = view.paddingTop
-                val right = view.paddingRight
-                val bottom = view.paddingBottom
-                view.background = null
-                view.setPadding(left, top, right, bottom)
-            }
+            if (view.visibility != View.VISIBLE || view in glass) return
+            val name = view.javaClass.name
+            // List rows scroll under the bar and are not part of it.
+            if (name.contains("RecyclerView") || name.contains("ScrollView")) return
+            val foreign = view.background !is GlassBackgroundDrawable || SearchGlass.made(view)
+            if (foreign && glass.any { overlaps(view, it) }) SamsungBlur.silence(view)
             if (view is ViewGroup) for (i in 0 until view.childCount) walk(view.getChildAt(i))
         }
-        walk(root)
+        // The second pill can be a neighbour of the container, so look at the whole window.
+        walk(root.rootView)
     }
 
     /** A pill nearly as large as the segment and lying on it. */
