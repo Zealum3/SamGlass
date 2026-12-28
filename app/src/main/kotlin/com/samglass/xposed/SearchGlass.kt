@@ -6,6 +6,8 @@ import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.widget.AbsListView
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.annotation.RequiresApi
 import de.robv.android.xposed.XC_MethodHook
@@ -129,6 +131,7 @@ internal object SearchGlass {
         val dp = view.resources.displayMetrics.density
         if (view.height < 36 * dp || view.height > 76 * dp) return false
         if (view.width > decor.width * 0.96f) return false
+        if (isInList(view)) return false
         if (view.width < decor.width * 0.5f) return false
         val location = IntArray(2).also { view.getLocationInWindow(it) }
         // With the keyboard open the field sits around the middle of the screen.
@@ -155,6 +158,19 @@ internal object SearchGlass {
         if (view is ViewGroup && !view.javaClass.name.contains("RecyclerView")) {
             for (i in 0 until view.childCount) dump(view.getChildAt(i), depth + 1)
         }
+    }
+
+    /** Settings rows such as "search field on the home screen" must stay as they are. */
+    private fun isInList(view: View): Boolean {
+        var parent = view.parent
+        while (parent is View) {
+            val name = parent.javaClass.name
+            if (parent is AbsListView || parent is ScrollView || name.contains("RecyclerView") ||
+                name.contains("NestedScrollView")
+            ) return true
+            parent = parent.parent
+        }
+        return false
     }
 
     private fun hasLabel(view: View): Boolean {

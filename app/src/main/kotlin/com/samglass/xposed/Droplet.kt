@@ -453,7 +453,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
             moved.add(Moved(view, view.translationX, view.translationY, view.pivotX, view.pivotY))
             view.pivotX = segment.centerX() - area.left
             view.pivotY = segment.centerY() - area.top
-            (view.parent as? ViewGroup)?.clipChildren = false
+            unclip(view)
         } else if (view is ViewGroup) {
             for (i in 0 until view.childCount) collect(view.getChildAt(i), root)
         }
@@ -470,8 +470,19 @@ internal class Droplet(root: ViewGroup) : Drawable() {
 
     private fun moveWhole(root: View) {
         moved.add(Moved(root, root.translationX, root.translationY, root.pivotX, root.pivotY))
+        unclip(root)
+        forEachView(root) { if (it is ViewGroup) it.clipChildren = false }
         root.pivotX = segment.centerX()
         root.pivotY = segment.centerY()
+    }
+
+    private fun unclip(view: View) {
+        var parent = view.parent
+        while (parent is ViewGroup) {
+            parent.clipChildren = false
+            parent.clipToPadding = false
+            parent = parent.parent
+        }
     }
 
     /** Where a view is, in the coordinates of the glass container. */
@@ -731,8 +742,8 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         if (!scene.hasDisplayList()) return
         val p = drag.pressProgress.coerceIn(0f, 1f)
         val v = drag.velocity / 10f
-        val w = (rest.width() * drag.scaleX / (1f - (v * 0.75f).coerceIn(-0.2f, 0.2f))).toInt()
-        val h = (rest.height() * drag.scaleY * (1f - (v * 0.25f).coerceIn(-0.2f, 0.2f))).toInt()
+        val w = (rest.width() * (drag.scaleX - 0.14f * p) / (1f - (v * 0.75f).coerceIn(-0.2f, 0.2f))).toInt()
+        val h = (rest.height() * (drag.scaleY + 0.1f * p) * (1f - (v * 0.25f).coerceIn(-0.2f, 0.2f))).toInt()
         if (w < 2 || h < 2) return
         val left = (drag.value - w / 2f).toInt()
         val top = (rest.centerY() - h / 2f).toInt()

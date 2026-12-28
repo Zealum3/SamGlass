@@ -1,5 +1,7 @@
 package com.samglass.xposed
 
+import android.graphics.Rect
+import android.graphics.drawable.RippleDrawable
 import android.view.View
 import android.view.ViewGroup
 import de.robv.android.xposed.XposedBridge
@@ -39,23 +41,35 @@ internal object FloatingRoots {
      * Some bars switch the floating segments off and paint their own grey pill instead
      * (Galaxy Store's bottom bar). Then that pill gets the glass.
      */
-    fun glassOwnPill(root: ViewGroup): Boolean {
-        if (segments(root).isNotEmpty()) return false
+    fun glassOwnPill(root: ViewGroup) {
         val dp = root.resources.displayMetrics.density
-        fun find(view: View): View? {
-            if (view.visibility != View.VISIBLE || view.alpha == 0f) return null
-            val bar = view.javaClass.name.endsWith("NavigationView")
-            if ((bar || view.background != null) && view.height >= 40 * dp &&
-                view.height <= 90 * dp && view.width >= view.height * 2 &&
-                view.width < root.rootView.width * 0.96f
+        val glass = segments(root).map { area(it) }
+        fun walk(view: View) {
+            if (view.visibility != View.VISIBLE || view.alpha == 0f) return
+            val name = view.javaClass.name
+            if (name.contains("RecyclerView") || name.contains("ScrollView")) return
+            val background = view.background
+            if (background is GlassBackgroundDrawable) return
+            val visible = name.endsWith("NavigationView") || background != null &&
+                !(background is RippleDrawable && background.numberOfLayers == 0)
+            if (visible && view.height >= 40 * dp && view.height <= 90 * dp &&
+                view.width >= view.height * 1.6f && view.width < root.rootView.width * 0.96f &&
+                Layers.hasContent(view) && glass.none { Rect.intersects(it, area(view)) }
             ) {
-                return view
+                give(view, root)
+                return
             }
-            if (view !is ViewGroup) return null
-            for (i in 0 until view.childCount) find(view.getChildAt(i))?.let { return it }
-            return null
+            if (view is ViewGroup) for (i in 0 until view.childCount) walk(view.getChildAt(i))
         }
-        val pill = find(root) ?: return false
+        walk(root)
+    }
+
+    private fun area(view: View): Rect {
+        val at = IntArray(2).also { view.getLocationInWindow(it) }
+        return Rect(at[0], at[1], at[0] + view.width, at[1] + view.height)
+    }
+
+    private fun give(pill: View, root: View) {
         val left = pill.paddingLeft
         val top = pill.paddingTop
         val right = pill.paddingRight
@@ -65,7 +79,6 @@ internal object FloatingRoots {
         SamsungBlur.protect(pill)
         add(root)
         XposedBridge.log("[SamGlass] own pill got glass: ${pill.javaClass.name} ${pill.width}x${pill.height}")
-        return true
     }
 
     /** The content often paints its own grey pill over the segment: that one has to go. */
