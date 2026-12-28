@@ -681,7 +681,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
             val p = drag.pressProgress.coerceIn(0f, 1f)
             Backdrop.of(root).drawScene(
                 canvas, root, segment, if (night) 0x66242424 else 0x66F7F7F7, tint,
-                1f + 0.2f * p
+                1f + 0.1f * p
             )
         } finally {
             scene.endRecording()
@@ -776,8 +776,8 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         lensShader.setFloatUniform("size", bw.toFloat(), bh.toFloat())
         lensShader.setFloatUniform("offset", -pad.toFloat(), -pad.toFloat())
         lensShader.setFloatUniform("cornerRadii", baseRadius, baseRadius, baseRadius, baseRadius)
-        lensShader.setFloatUniform("refractionHeight", (14f * dp * p).coerceAtLeast(0.01f))
-        lensShader.setFloatUniform("refractionAmount", -12f * dp * p)
+        lensShader.setFloatUniform("refractionHeight", (10f * dp * p).coerceAtLeast(0.01f))
+        lensShader.setFloatUniform("refractionAmount", -14f * dp * p)
         lensShader.setFloatUniform("depthEffect", 1f)
         lensShader.setFloatUniform("chromaticAberration", 0.5f)
         lens.setPosition(-pad, -pad, bw + pad, bh + pad)

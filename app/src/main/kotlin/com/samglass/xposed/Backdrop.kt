@@ -33,10 +33,6 @@ internal class Backdrop private constructor(root: View) {
     private val barNode = RenderNode("SamGlassBar")
     private val barClip = RenderNode("SamGlassBarClip")
     private var barLens: RuntimeShader? = null
-    private val barEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        color = 0x66FFFFFF
-    }
     private val segments = WeakHashMap<GlassBackgroundDrawable, Matrix>()
     private var observer: ViewTreeObserver? = null
     private var failed = false
@@ -204,8 +200,6 @@ internal class Backdrop private constructor(root: View) {
         val clipped = barClip.beginRecording()
         clipped.drawRenderNode(barNode)
         clipped.drawColor(surface)
-        barEdge.strokeWidth = 2f * dp // half of it is cut off by the outline
-        clipped.drawRoundRect(0f, 0f, w.toFloat(), h.toFloat(), radius, radius, barEdge)
         barClip.endRecording()
 
         val save = canvas.save()
