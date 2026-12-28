@@ -54,7 +54,10 @@ internal object FloatingRoots {
                 !(background is RippleDrawable && background.numberOfLayers == 0)
             if (visible && view.height >= 40 * dp && view.height <= 90 * dp &&
                 view.width >= view.height * 1.6f && view.width < root.rootView.width * 0.96f &&
-                Layers.hasContent(view) && glass.none { Rect.intersects(it, area(view)) }
+                // A bar without any glass may paint its pill as an empty layer of its own.
+                // Next to existing glass only a pill with icons counts.
+                (glass.isEmpty() || Layers.hasContent(view)) &&
+                glass.none { Rect.intersects(it, area(view)) }
             ) {
                 give(view, root)
                 return
