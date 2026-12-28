@@ -19,6 +19,7 @@ internal object SamsungBlur {
 
     /** Call right after the glass drawable was set as the background. */
     fun protect(view: View) {
+        silenced.remove(view)
         val drawable = view.background as? GlassBackgroundDrawable ?: return
         glass[view] = drawable
         for (method in BLUR_METHODS) {
@@ -62,7 +63,8 @@ internal object SamsungBlur {
         XposedBridge.hookAllMethods(View::class.java, "setBackgroundDrawable", object : XC_MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 val view = param.thisObject as? View ?: return
-                if (silenced.containsKey(view)) param.args[0] = null
+                if (param.args[0] is GlassBackgroundDrawable) silenced.remove(view)
+                else if (silenced.containsKey(view)) param.args[0] = null
                 else glass[view]?.let { param.args[0] = it }
             }
         })

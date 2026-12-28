@@ -742,8 +742,14 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         if (!scene.hasDisplayList()) return
         val p = drag.pressProgress.coerceIn(0f, 1f)
         val v = drag.velocity / 10f
-        val w = (rest.width() * (drag.scaleX - 0.14f * p) / (1f - (v * 0.75f).coerceIn(-0.2f, 0.2f))).toInt()
-        val h = (rest.height() * (drag.scaleY + 0.1f * p) * (1f - (v * 0.25f).coerceIn(-0.2f, 0.2f))).toInt()
+        // Lifted size measured on KernelSU: 1.28 tabs wide, 1.18 docks tall. At rest it is
+        // exactly the selection. The springs still give the bounce.
+        val liftX = (drag.scaleX - 1f) / (78f / 56f - 1f)
+        val liftY = (drag.scaleY - 1f) / (78f / 56f - 1f)
+        val baseW = rest.width() * (1f + 0.28f * liftX)
+        val baseH = rest.height() + (segment.height() * 1.18f - rest.height()) * liftY
+        val w = (baseW / (1f - (v * 0.75f).coerceIn(-0.2f, 0.2f))).toInt()
+        val h = (baseH * (1f - (v * 0.25f).coerceIn(-0.2f, 0.2f))).toInt()
         if (w < 2 || h < 2) return
         val left = (drag.value - w / 2f).toInt()
         val top = (rest.centerY() - h / 2f).toInt()
@@ -774,7 +780,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         lensShader.setFloatUniform("refractionHeight", (10f * dp * p).coerceAtLeast(0.01f))
         lensShader.setFloatUniform("refractionAmount", -14f * dp * p)
         lensShader.setFloatUniform("depthEffect", 0f)
-        lensShader.setFloatUniform("chromaticAberration", 1f)
+        lensShader.setFloatUniform("chromaticAberration", 0.3f)
         lens.setPosition(0, 0, w, h)
         lens.setRenderEffect(RenderEffect.createRuntimeShaderEffect(lensShader, "content"))
         lens.setOutline(Outline().apply { setRoundRect(0, 0, w, h, radius) })

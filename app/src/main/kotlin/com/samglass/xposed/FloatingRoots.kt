@@ -95,7 +95,8 @@ internal object FloatingRoots {
             if (view is ViewGroup) for (i in 0 until view.childCount) walk(view.getChildAt(i))
         }
         // The second pill can be a neighbour of the container, so look at the whole window.
-        walk(root.rootView)
+        // Elsewhere that reached other layers of the screen and left them without glass.
+        walk(if (root.context.packageName == "com.android.settings") root.rootView else root)
     }
 
     /** A pill nearly as large as the segment and lying on it. */
