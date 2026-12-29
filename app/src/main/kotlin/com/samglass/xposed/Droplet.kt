@@ -22,6 +22,9 @@ import kotlin.math.sin
 import kotlin.math.tanh
 
 private const val SETTLE_MS = 400L
+
+/** How much the lifted drop grows (the original: 78/56). */
+private const val PRESSED_SCALE = 1.6f
 private const val GIVE_UP_MS = 1500L
 
 private class Moved(
@@ -70,7 +73,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
     }
 
     // DampedDragAnimation of the droplet: its value is the center x in pixels.
-    private val drag = DampedDrag(0f, 0f..1f, 78f / 56f) { onFrame() }
+    private val drag = DampedDrag(0f, 0f..1f, PRESSED_SCALE) { onFrame() }
     private val panel = Spring(1f, 300f, 0f, 0.5f) // tab bar offset
     private val press = Spring(0.5f, 300f) // button press
     private val dx = Spring(0.5f, 300f, 0f, 0.5f)
