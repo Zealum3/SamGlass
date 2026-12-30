@@ -684,8 +684,8 @@ internal class Droplet(root: ViewGroup) : Drawable() {
             val p = drag.pressProgress.coerceIn(0f, 1f)
             Backdrop.of(root).drawScene(
                 canvas, root, segment, if (night) 0x66242424 else 0x66F7F7F7, tint,
-                1f + 0.1f * p
-            )
+                1f + 0.1f * p, p
+            ) { bar -> drawGlow(bar, p, touchX, touchY, 4f * dp) }
         } finally {
             scene.endRecording()
         }
@@ -696,8 +696,9 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         if (hopping) {
             drawRing(canvas)
         } else if (tabs) {
-            drawDroplet(canvas)
+            // On the dock first: the drop then covers it with its own bent copy.
             drawGlow(canvas, drag.pressProgress, touchX, touchY)
+            drawDroplet(canvas)
         } else {
             val save = canvas.save()
             if (moved.none { it.view === rootRef.get() }) {
@@ -726,24 +727,26 @@ internal class Droplet(root: ViewGroup) : Drawable() {
     }
 
     /** InteractiveHighlight: a faint flash and a soft light at the finger. */
-    private fun drawGlow(canvas: Canvas, progress: Float, px: Float, py: Float) {
+    private fun drawGlow(
+        canvas: Canvas, progress: Float, px: Float, py: Float, inset: Float = 0f
+    ) {
         val p = progress.coerceIn(0f, 1f)
         if (p <= 0f) return
         val w = segment.width()
-        val h = segment.height()
+        val h = segment.height() - inset * 2f // the hidden bar is lower than the dock
         val radius = minOf(w, h) / 2f
         val save = canvas.save()
-        canvas.translate(segment.left, segment.top)
+        canvas.translate(segment.left, segment.top + inset)
         paint.style = Paint.Style.FILL
         paint.blendMode = BlendMode.PLUS
         paint.shader = null
-        paint.color = Color.argb((0.08f * p * 255).toInt(), 255, 255, 255)
+        paint.color = Color.argb((0.11f * p * 255).toInt(), 255, 255, 255)
         canvas.drawRoundRect(0f, 0f, w, h, radius, radius, paint)
         glowShader.setFloatUniform("size", w, h)
-        glowShader.setColorUniform("color", Color.argb((0.15f * p * 255).toInt(), 255, 255, 255))
+        glowShader.setColorUniform("color", Color.argb((0.24f * p * 255).toInt(), 255, 255, 255))
         glowShader.setFloatUniform("radius", minOf(w, h) * 1.5f)
         glowShader.setFloatUniform(
-            "position", (px - segment.left).coerceIn(0f, w), (py - segment.top).coerceIn(0f, h)
+            "position", (px - segment.left).coerceIn(0f, w), (py - segment.top - inset).coerceIn(0f, h)
         )
         paint.color = Color.WHITE
         paint.shader = glowShader

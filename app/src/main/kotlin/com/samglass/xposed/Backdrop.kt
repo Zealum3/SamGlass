@@ -1,6 +1,7 @@
 package com.samglass.xposed
 
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Outline
@@ -33,6 +34,7 @@ internal class Backdrop private constructor(root: View) {
     private val barNode = RenderNode("SamGlassBar")
     private val barClip = RenderNode("SamGlassBarClip")
     private var barLens: RuntimeShader? = null
+    private val barEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val segments = WeakHashMap<GlassBackgroundDrawable, Matrix>()
     private var observer: ViewTreeObserver? = null
     private var failed = false
@@ -138,7 +140,7 @@ internal class Backdrop private constructor(root: View) {
     @RequiresApi(33)
     fun drawScene(
         canvas: Canvas, root: ViewGroup, segment: RectF, surface: Int, tint: Paint,
-        itemScale: Float
+        itemScale: Float, lift: Float, onBar: (Canvas) -> Unit
     ) {
         val decor = root.rootView
         val toRoot = Matrix()
@@ -152,7 +154,9 @@ internal class Backdrop private constructor(root: View) {
         if (node.hasDisplayList()) canvas.drawRenderNode(node)
         canvas.restoreToCount(save)
 
-        drawBar(canvas, root.resources.displayMetrics.density, segment, matrix, surface)
+        drawBar(canvas, root.resources.displayMetrics.density, segment, matrix, surface, lift)
+        // As in KernelSU the light also lies on the hidden bar, so the drop bends it.
+        onBar(canvas)
 
         canvas.saveLayer(null, tint)
         drawSharp(canvas, root, itemScale)
@@ -161,7 +165,7 @@ internal class Backdrop private constructor(root: View) {
 
     @RequiresApi(33)
     private fun drawBar(
-        canvas: Canvas, dp: Float, segment: RectF, matrix: Matrix, surface: Int
+        canvas: Canvas, dp: Float, segment: RectF, matrix: Matrix, surface: Int, lift: Float
     ) {
         val w = segment.width().toInt()
         val h = (segment.height() - 8f * dp).toInt()
@@ -200,9 +204,16 @@ internal class Backdrop private constructor(root: View) {
         val clipped = barClip.beginRecording()
         clipped.drawRenderNode(barNode)
         clipped.drawColor(surface)
+        // A thin edge that appears as the drop lifts, so there is a line to see bending.
+        barEdge.strokeWidth = 2.4f * dp // half is cut off by the outline
+        barEdge.color = Color.argb((110 * lift).toInt(), 255, 255, 255)
+        clipped.drawRoundRect(0f, 0f, w.toFloat(), h.toFloat(), radius, radius, barEdge)
         barClip.endRecording()
 
         val save = canvas.save()
+        // Smaller inside the lifted drop (like the track in LiquidToggle): its edges no longer
+        // continue the dock outside, which makes the glass visible even when it stands still.
+        canvas.scale(1f, 1f - 0.16f * lift, segment.centerX(), segment.centerY())
         canvas.translate(segment.left, top)
         canvas.drawRenderNode(barClip)
         canvas.restoreToCount(save)
