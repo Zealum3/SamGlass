@@ -54,4 +54,3 @@ dependencies {
     compileOnly("de.robv.android.xposed:api:82")
     implementation("androidx.annotation:annotation:1.9.1")
 }
-

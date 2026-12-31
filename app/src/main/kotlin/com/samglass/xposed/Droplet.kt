@@ -685,7 +685,7 @@ internal class Droplet(root: ViewGroup) : Drawable() {
             Backdrop.of(root).drawScene(
                 canvas, root, segment, if (night) 0x66242424 else 0x66F7F7F7, tint,
                 1f + 0.1f * p, p
-            ) { bar -> drawGlow(bar, p, touchX, touchY, 4f * dp) }
+            ) { bar -> drawGlow(bar, p * 0.5f, touchX, touchY) }
         } finally {
             scene.endRecording()
         }

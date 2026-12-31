@@ -34,7 +34,6 @@ internal class Backdrop private constructor(root: View) {
     private val barNode = RenderNode("SamGlassBar")
     private val barClip = RenderNode("SamGlassBarClip")
     private var barLens: RuntimeShader? = null
-    private val barEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val segments = WeakHashMap<GlassBackgroundDrawable, Matrix>()
     private var observer: ViewTreeObserver? = null
     private var failed = false
@@ -168,9 +167,9 @@ internal class Backdrop private constructor(root: View) {
         canvas: Canvas, dp: Float, segment: RectF, matrix: Matrix, surface: Int, lift: Float
     ) {
         val w = segment.width().toInt()
-        val h = (segment.height() - 8f * dp).toInt()
+        val h = segment.height().toInt()
         if (w <= 0 || h <= 0) return
-        val top = segment.top + 4f * dp
+        val top = segment.top
         val pad = (24f * dp).toInt()
         val radius = h / 2f
         val shader = barLens ?: RuntimeShader(RoundedRectRefractionShaderString).also { barLens = it }
@@ -204,16 +203,11 @@ internal class Backdrop private constructor(root: View) {
         val clipped = barClip.beginRecording()
         clipped.drawRenderNode(barNode)
         clipped.drawColor(surface)
-        // A thin edge that appears as the drop lifts, so there is a line to see bending.
-        barEdge.strokeWidth = 2.4f * dp // half is cut off by the outline
-        barEdge.color = Color.argb((110 * lift).toInt(), 255, 255, 255)
-        clipped.drawRoundRect(0f, 0f, w.toFloat(), h.toFloat(), radius, radius, barEdge)
+        // Lifted, the copy becomes a clear grey, so the black around it shows how it bends.
+        clipped.drawColor(Color.argb((190 * lift).toInt(), 0x30, 0x30, 0x30))
         barClip.endRecording()
 
         val save = canvas.save()
-        // Smaller inside the lifted drop (like the track in LiquidToggle): its edges no longer
-        // continue the dock outside, which makes the glass visible even when it stands still.
-        canvas.scale(1f, 1f - 0.16f * lift, segment.centerX(), segment.centerY())
         canvas.translate(segment.left, top)
         canvas.drawRenderNode(barClip)
         canvas.restoreToCount(save)
