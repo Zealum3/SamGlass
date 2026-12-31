@@ -23,8 +23,8 @@ import kotlin.math.tanh
 
 private const val SETTLE_MS = 400L
 
-/** How much the lifted drop grows (the original: 78/56). */
-private const val PRESSED_SCALE = 1.6f
+/** How much the lifted drop grows, as in the original and KernelSU. */
+private const val PRESSED_SCALE = 78f / 56f
 private const val GIVE_UP_MS = 1500L
 
 private class Moved(
@@ -683,9 +683,9 @@ internal class Droplet(root: ViewGroup) : Drawable() {
             val surface = if (night) 0x66121212 else 0x66FAFAFA
             val p = drag.pressProgress.coerceIn(0f, 1f)
             Backdrop.of(root).drawScene(
-                canvas, root, segment, if (night) 0x66242424 else 0x66F7F7F7, tint,
+                canvas, root, segment, if (night) 0x33000000 else 0x33FFFFFF, tint,
                 1f + 0.1f * p, p
-            ) { bar -> drawGlow(bar, p * 0.5f, touchX, touchY) }
+            ) { }
         } finally {
             scene.endRecording()
         }
@@ -740,10 +740,10 @@ internal class Droplet(root: ViewGroup) : Drawable() {
         paint.style = Paint.Style.FILL
         paint.blendMode = BlendMode.PLUS
         paint.shader = null
-        paint.color = Color.argb((0.11f * p * 255).toInt(), 255, 255, 255)
+        paint.color = Color.argb((0.05f * p * 255).toInt(), 255, 255, 255)
         canvas.drawRoundRect(0f, 0f, w, h, radius, radius, paint)
         glowShader.setFloatUniform("size", w, h)
-        glowShader.setColorUniform("color", Color.argb((0.24f * p * 255).toInt(), 255, 255, 255))
+        glowShader.setColorUniform("color", Color.argb((0.12f * p * 255).toInt(), 255, 255, 255))
         glowShader.setFloatUniform("radius", minOf(w, h) * 1.5f)
         glowShader.setFloatUniform(
             "position", (px - segment.left).coerceIn(0f, w), (py - segment.top - inset).coerceIn(0f, h)

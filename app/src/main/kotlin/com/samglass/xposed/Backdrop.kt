@@ -1,5 +1,6 @@
 package com.samglass.xposed
 
+import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
@@ -167,9 +168,9 @@ internal class Backdrop private constructor(root: View) {
         canvas: Canvas, dp: Float, segment: RectF, matrix: Matrix, surface: Int, lift: Float
     ) {
         val w = segment.width().toInt()
-        val h = segment.height().toInt()
+        val h = (segment.height() - 8f * dp).toInt()
         if (w <= 0 || h <= 0) return
-        val top = segment.top
+        val top = segment.top + 4f * dp
         val pad = (24f * dp).toInt()
         val radius = h / 2f
         val shader = barLens ?: RuntimeShader(RoundedRectRefractionShaderString).also { barLens = it }
@@ -203,8 +204,8 @@ internal class Backdrop private constructor(root: View) {
         val clipped = barClip.beginRecording()
         clipped.drawRenderNode(barNode)
         clipped.drawColor(surface)
-        // Lifted, the copy becomes a clear grey, so the black around it shows how it bends.
-        clipped.drawColor(Color.argb((190 * lift).toInt(), 0x30, 0x30, 0x30))
+        // Measured on KernelSU: inside the lifted drop the bar is evenly 29 levels lighter.
+        clipped.drawColor(Color.argb((29 * lift).toInt(), 255, 255, 255), BlendMode.PLUS)
         barClip.endRecording()
 
         val save = canvas.save()
